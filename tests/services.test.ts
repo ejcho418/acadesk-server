@@ -614,7 +614,7 @@ describe("월별 학생 스냅샷", () => {
 describe("교재", () => {
   const bookRow = {
     id: 7, name: "특급기출", kind: "정규발행교재", source: "특급기출", publisher: "", type: "기출·예상", level: "", grade: null,
-    range_text: "", year: null, month: null, paper_count: 8, has_pdf: false, memo: "", price: 25000, locations: [] as string[], location_note: "", series: "", term: null,
+    range_text: "", year: null, month: null, paper_count: 8, has_pdf: false, memo: "", price: 25000, units: [] as number[], locations: [] as string[], location_note: "", series: "", term: null,
     is_active: true, created_at: "", updated_at: "2026-12-01",
   };
   test("정규발행교재 등록은 허용한 필드만 저장하고 같은 이름이 없는지 먼저 본다", async () => {
@@ -635,6 +635,28 @@ describe("교재", () => {
       await expect(books.createBook({ kind: "정규발행교재", name: "책", ...bad })).rejects.toMatchObject({ statusCode: 400 });
       expect(client.from).not.toHaveBeenCalled();
     }
+  });
+  test("과(강) 번호는 1~99 정수만 받아 중복을 없애고 오름차순으로 저장한다", async () => {
+    responses.books = [{ data: null, error: null }, { data: { ...bookRow, units: [1, 2, 5] }, error: null }];
+    const result = await books.createBook({ kind: "정규발행교재", name: "과 교재", units: [5, 1, 2, 1] });
+    expect(has("books", "insert", { kind: "정규발행교재", name: "과 교재", units: [1, 2, 5], is_active: true })).toBe(true);
+    expect(result.units).toEqual([1, 2, 5]);
+    for (const bad of [{ units: [0] }, { units: [100] }, { units: "1" }, { units: [1.5] }]) {
+      calls = [];
+      client.from.mockClear();
+      await expect(books.createBook({ kind: "정규발행교재", name: "책", ...bad })).rejects.toMatchObject({ statusCode: 400 });
+      expect(client.from).not.toHaveBeenCalled();
+    }
+  });
+  test("사이트교재 이름은 범위가 없으면 종류로 만들고, 이름을 직접 지은 교재(출판사 없음)는 수정해도 이름을 다시 만들지 않는다", async () => {
+    responses.books = [{ data: null, error: null }, { data: { ...bookRow, id: 9 }, error: null }];
+    await books.createBook({ kind: "사이트교재", source: "우주거미", level: "고등", grade: 2, publisher: "모의고사", year: 2026, month: 9, type: "변형문제" });
+    expect((ops("books").find(([n]) => n === "insert")![1][0] as { name: string }).name).toBe("우주거미 고2 모의고사 2026년 9월 변형문제");
+    calls = [];
+    const custom = { ...bookRow, id: 10, kind: "사이트교재", name: "백발백중", publisher: "", source: "", type: "변형문제" };
+    responses.books = [{ data: custom, error: null }, { data: custom, error: null }];
+    await books.updateBook("10", { type: "분석지", units: [1] });
+    expect(ops("books").some(([n, a]) => n === "update" && "name" in (a[0] as object))).toBe(false);
   });
   test("사이트교재 이름은 사이트·학년·출판사·시행 연월·범위로 자동으로 만든다", async () => {
     responses.books = [{ data: null, error: null }, { data: { ...bookRow, id: 8 }, error: null }];

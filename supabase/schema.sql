@@ -638,6 +638,15 @@ grant execute on function public.promote_acadesk_students(integer),public.set_ac
 notify pgrst,'reload schema';
 commit;
 
+-- ── v11: 교재의 과(강) 목록 ──
+-- 교과서 교재는 과, EBS 부교재는 강 단위로 파일이 있습니다. 있는 번호만 저장합니다.
+alter table public.books add column if not exists units integer[] not null default '{}';
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'acadesk_book_units') then
+    alter table public.books add constraint acadesk_book_units check (cardinality(units) <= 100 and units <@ '{1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99}'::integer[]);
+  end if;
+end $$;
+
 -- ── v10: 교재 자료 보관 위치 ──
 -- 한 교재가 마이박스(개인)·마이박스(공유)·로컬 하드 여러 곳에 있을 수 있어서 위치를 여러 개 표시합니다. 경로는 메모로만 적습니다.
 alter table public.books add column if not exists locations text[] not null default '{}';

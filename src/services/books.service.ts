@@ -33,6 +33,7 @@ export function bookResponse(row: BookRow, withPrice = true) {
     paperCount: row.paper_count,
     hasPdf: row.has_pdf,
     memo: row.memo,
+    units: row.units ?? [],
     locations: row.locations ?? [],
     locationNote: row.location_note ?? "",
     series: row.series,
@@ -53,10 +54,11 @@ export function siteBookName(b: {
   year: number | null;
   month: number | null;
   range_text: string;
+  type?: string;
 }) {
   const grade = b.grade ? (b.level === "중등" ? "중" : "고") + b.grade : "";
   const mock = b.year && b.month ? `${b.year}년 ${b.month}월` : "";
-  return [b.source, grade, b.publisher, mock, b.range_text].filter(Boolean).join(" ");
+  return [b.source, grade, b.publisher, mock, b.range_text || b.type].filter(Boolean).join(" ");
 }
 
 function nullableGrade(value: unknown): number | null {
@@ -84,6 +86,11 @@ function bookFields(input: Record<string, unknown>, partial: boolean, allowPrice
   if (has("paperCount")) f.paper_count = intField(input.paperCount, "paperCount", 0, 9999);
   if (has("hasPdf")) f.has_pdf = booleanField(input.hasPdf, "hasPdf");
   if (has("memo")) f.memo = textField(input.memo, "memo", false, 500);
+  if (has("units")) {
+    if (!Array.isArray(input.units)) throw new HttpError(400, "units는 목록이어야 합니다.");
+    const nums = input.units.map((x) => intField(x, "units", 1, 99));
+    f.units = [...new Set(nums)].sort((a, c) => a - c);
+  }
   if (has("locations")) {
     if (!Array.isArray(input.locations)) throw new HttpError(400, "locations는 목록이어야 합니다.");
     const picked = input.locations.map((x) => choiceField(x, "locations", LOCATIONS));
@@ -146,8 +153,8 @@ export async function createBook(value: unknown) {
   const name =
     fields.name ?? (fields.kind === "사이트교재" ? siteBookName(full) : "");
   if (!name) throw new HttpError(400, "교재 이름을 입력하세요.");
-  if (fields.kind === "사이트교재" && !fields.name && (!full.publisher || !full.source || (!full.range_text && !full.year)))
-    throw new HttpError(400, "출판사, 사이트, 범위를 모두 입력하세요.");
+  if (fields.kind === "사이트교재" && !fields.name && (!full.publisher || !full.source || (!full.range_text && !full.year && !fields.type)))
+    throw new HttpError(400, "출판사, 사이트, 종류를 모두 입력하세요.");
   const existing = await findByName(name);
   if (existing?.is_active) throw new HttpError(409, "같은 이름의 교재가 이미 있습니다.");
   const db = getSupabase();
@@ -170,12 +177,11 @@ export async function updateBook(rawId: string, value: unknown) {
   if (!found.data) throw new HttpError(404, "교재를 찾을 수 없습니다.");
   const merged = { ...found.data, ...fields };
   // 사이트교재의 구성 요소를 바꾸면(이름은 직접 안 보냈다면) 이름도 다시 만듭니다.
-  const partsChanged = ["source", "level", "grade", "publisher", "year", "month", "range_text"].some(
+  // 출판사나 사이트가 없는 교재(백발백중 등)는 이름을 직접 지은 것이라 그대로 둡니다.
+  const partsChanged = ["source", "level", "grade", "publisher", "year", "month", "range_text", "type"].some(
     (key) => key in fields,
   );
-  if (merged.kind === "사이트교재" && partsChanged && fields.name === undefined) {
-    if (!merged.publisher || !merged.source || (!merged.range_text && !merged.year))
-      throw new HttpError(400, "출판사, 사이트, 범위를 모두 입력하세요.");
+  if (merged.kind === "사이트교재" && partsChanged && fields.name === undefined && merged.publisher && merged.source) {
     fields.name = siteBookName(merged);
   }
   if (fields.name && fields.name !== found.data.name) {
