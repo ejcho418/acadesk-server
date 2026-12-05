@@ -4,11 +4,18 @@ import { profileResponse } from "../types/auth.types";
 import type { Role } from "../types/database.types";
 import HttpError from "../utils/httpError";
 import asyncHandler from "../utils/asyncHandler";
+import { getCachedAuth, setCachedAuth } from "../utils/authCache";
 
 export const isAuthenticated = asyncHandler(async (req, _res, next) => {
   // [이론: HTTP의 무상태성·토큰] 매 요청의 증표를 읽습니다. Bearer 형식만 맞는다고 인증된 것은 아닙니다.
   const match = req.get("authorization")?.match(/^Bearer\s+(\S+)$/i);
   if (!match) throw new HttpError(401, "로그인이 필요합니다.");
+  // [이론: 지연 시간] 방금 검증한 같은 토큰이면 Auth·DB 왕복 없이 기억해 둔 사용자를 씁니다(짧은 시간만, 프로필 변경 시 즉시 삭제).
+  const cached = getCachedAuth(match[1]);
+  if (cached) {
+    req.auth = cached;
+    return next();
+  }
   const db = getSupabase();
   // [이론: JWT 검증] Supabase Auth에 검증을 맡깁니다. 디코딩한 값만으로 신원을 인정하지 않습니다.
   const { data, error } = await db.auth.getUser(match[1]);
@@ -33,6 +40,7 @@ export const isAuthenticated = asyncHandler(async (req, _res, next) => {
   if (!result.data.is_active)
     throw new HttpError(403, "비활성화된 계정입니다.");
   req.auth = profileResponse(result.data);
+  setCachedAuth(match[1], req.auth);
   next();
 });
 // [이론: 인증과 인가] 로그인(인증)과 작업 허용(인가)은 별개입니다. 원장(owner)은 모든 업무 권한을 가집니다.

@@ -2,6 +2,7 @@ import { getSupabase, throwDatabaseError } from "../config/supabase";
 import { profileResponse } from "../types/auth.types";
 import { ROLES, type Role } from "../types/database.types";
 import HttpError from "../utils/httpError";
+import { forgetAuth } from "../utils/authCache";
 import { emailField, objectBody, phoneField, textField, uuid } from "../utils/input";
 
 export function roleList(value: unknown): Role[] {
@@ -61,6 +62,7 @@ export async function updateProfile(id: string, body: unknown) {
     .select("*")
     .single();
   if (error) throwDatabaseError(error);
+  forgetAuth(id);
   return profileResponse(data!);
 }
 export async function changeRoles(id: string, value: unknown) {
@@ -70,6 +72,7 @@ export async function changeRoles(id: string, value: unknown) {
     p_roles: roleList(roles),
   });
   if (error) throwDatabaseError(error);
+  forgetAuth(id);
   return profileResponse(data![0]);
 }
 // 원장이 직원 계정을 직접 만듭니다. 공개 회원가입은 Supabase Auth 설정에서 꺼 두세요.
@@ -113,4 +116,5 @@ export async function deactivateAccount(id: string) {
     p_user_id: uuid(id),
   });
   if (error) throwDatabaseError(error);
+  forgetAuth(id);
 }

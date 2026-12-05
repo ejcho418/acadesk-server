@@ -21,6 +21,7 @@ import * as students from "../src/services/students.service";
 import * as classes from "../src/services/classes.service";
 import * as users from "../src/services/users.service";
 import type { ProfileRow, Role } from "../src/types/database.types";
+import { forgetAuth } from "../src/utils/authCache";
 
 const profile: ProfileRow = {
   id: "11111111-1111-4111-8111-111111111111",
@@ -220,6 +221,36 @@ test("인증 서버 장애는 로그인 오류와 구별한다", async () => {
     error: { name: "AuthRetryableFetchError", status: 0 },
   });
   expect((await call(["get", "/api/auth/me"])).status).toBe(503);
+});
+test("운영에서는 같은 토큰의 검증 결과를 잠깐 기억하고, 프로필이 바뀌면 바로 잊는다", async () => {
+  process.env.AUTH_CACHE_SECONDS = "30";
+  try {
+    forgetAuth();
+    expect((await call(["get", "/api/auth/me"], "cache-token")).status).toBe(200);
+    expect((await call(["get", "/api/auth/me"], "cache-token")).status).toBe(200);
+    expect(client.auth.getUser).toHaveBeenCalledTimes(1);
+    expect(profileQuery.maybeSingle).toHaveBeenCalledTimes(1);
+    // 다른 토큰은 따로 검증합니다.
+    await call(["get", "/api/auth/me"], "other-token");
+    expect(client.auth.getUser).toHaveBeenCalledTimes(2);
+    // 프로필이 바뀌면 그 사용자의 기억을 지웁니다(역할 해제·비활성화가 바로 적용됨).
+    forgetAuth(profile.id);
+    await call(["get", "/api/auth/me"], "cache-token");
+    expect(client.auth.getUser).toHaveBeenCalledTimes(3);
+    // 검증에 실패한 요청은 기억하지 않습니다.
+    forgetAuth();
+    client.auth.getUser.mockResolvedValueOnce({ data: { user: null }, error: { status: 401 } });
+    expect((await call(["get", "/api/auth/me"], "bad-token")).status).toBe(401);
+    expect((await call(["get", "/api/auth/me"], "bad-token")).status).toBe(200);
+  } finally {
+    delete process.env.AUTH_CACHE_SECONDS;
+    forgetAuth();
+  }
+});
+test("기본(개발·테스트)에서는 기억하지 않고 매번 검증한다", async () => {
+  await call(["get", "/api/auth/me"], "t1");
+  await call(["get", "/api/auth/me"], "t1");
+  expect(client.auth.getUser).toHaveBeenCalledTimes(2);
 });
 test("역할이 없는 계정도 /me로 자신의 프로필(승인 대기)을 확인할 수 있다", async () => {
   const response = await call(["get", "/api/auth/me"]);
