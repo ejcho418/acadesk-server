@@ -1,6 +1,7 @@
 import type { RequestHandler } from "express";
 import { getSupabase, throwDatabaseError } from "../config/supabase";
 import { profileResponse } from "../types/auth.types";
+import type { Role } from "../types/database.types";
 import HttpError from "../utils/httpError";
 import asyncHandler from "../utils/asyncHandler";
 
@@ -34,9 +35,18 @@ export const isAuthenticated = asyncHandler(async (req, _res, next) => {
   req.auth = profileResponse(result.data);
   next();
 });
-export const requireAdmin: RequestHandler = (req, _res, next) => {
-  // [이론: 식별과 권한] 인증한 사용자가 관리자 작업을 할 수 있는지는 별도로 판단합니다.
-  if (req.auth?.userType !== "admin")
-    return next(new HttpError(403, "관리자 권한이 필요합니다."));
-  next();
-};
+// [이론: 인증과 인가] 로그인(인증)과 작업 허용(인가)은 별개입니다. 원장(owner)은 모든 업무 권한을 가집니다.
+export function hasRole(
+  auth: { roles: readonly Role[] } | undefined,
+  ...allowed: Role[]
+): boolean {
+  const roles = auth?.roles ?? [];
+  return roles.includes("owner") || allowed.some((role) => roles.includes(role));
+}
+export function requireRole(...allowed: Role[]): RequestHandler {
+  return (req, _res, next) => {
+    if (!hasRole(req.auth, ...allowed))
+      return next(new HttpError(403, "이 작업을 할 권한이 없습니다."));
+    next();
+  };
+}

@@ -32,21 +32,17 @@ export function throwDatabaseError(error: {
   code?: string;
   message: string;
 }): never {
-  if (error.message.includes("REVIEWER_NOT_ADMIN"))
-    throw new HttpError(403, "활성 관리자만 승인할 수 있습니다.");
-  if (error.message.includes("LAST_ADMIN"))
+  if (error.message.includes("LAST_OWNER"))
     throw new HttpError(
       409,
-      "마지막 관리자의 권한을 해제하거나 계정을 비활성화할 수 없습니다.",
+      "마지막 원장의 권한을 해제하거나 계정을 비활성화할 수 없습니다.",
     );
   if (error.message.includes("USER_NOT_FOUND"))
     throw new HttpError(404, "사용자를 찾을 수 없습니다.");
-  if (error.message.includes("SUBMISSION_NOT_FOUND"))
-    throw new HttpError(404, "제보를 찾을 수 없습니다.");
-  if (error.message.includes("SUBMISSION_NOT_PENDING"))
-    throw new HttpError(409, "대기 중인 제보만 승인할 수 있습니다.");
   if (error.message.includes("INACTIVE_USER"))
     throw new HttpError(409, "비활성 계정의 권한을 변경할 수 없습니다.");
+  if (error.message.includes("INVALID_ROLE"))
+    throw new HttpError(400, "역할은 owner, manager, teacher만 가능합니다.");
   if (error.code === "23505")
     throw new HttpError(409, "이미 등록되었거나 처리된 데이터입니다.");
   if (["23502", "23503", "23514", "22P02"].includes(error.code ?? ""))

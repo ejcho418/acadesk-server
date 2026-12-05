@@ -14,12 +14,10 @@
     "start": "node dist/server.js",
     "test": "jest --runInBand && npm run test:sql",
     "test:watch": "jest --watch --runInBand",
-    "test:sql": "node --import tsx --test tests/schema.postgres.ts",
+    "test:sql": "node --import tsx --test tests/schema.postgres.ts tests/integration.postgres.ts",
     "db:check": "tsx scripts/check-db.ts",
-    "change-user-type": "tsx scripts/change-user-type.ts",
-    "test:live": "tsx scripts/verify-live.ts",
-    "auth:check": "tsx scripts/check-auth.ts",
-    "auth:setup-naver": "tsx scripts/setup-naver-oidc.ts"
+    "set-roles": "tsx scripts/set-roles.ts",
+    "link-teacher": "tsx scripts/link-teacher.ts"
   },
   "dependencies": {
     "cors": "2.8.5",

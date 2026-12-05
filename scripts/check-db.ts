@@ -2,8 +2,12 @@ import "dotenv/config";
 import { getSupabase, throwDatabaseError } from "../src/config/supabase";
 
 async function main() {
-  for (const table of ["restaurants", "profiles", "submissions"] as const) {
-    const { error } = await getSupabase().from(table).select("id").limit(1);
+  for (const table of [
+    "profiles", "teachers", "students", "classes", "enrollments", "class_teachers",
+    "books", "class_books", "handouts", "exam_schedules", "tuition_rates",
+    "invoices", "invoice_items", "message_templates",
+  ] as const) {
+    const { error } = await getSupabase().from(table).select("*").limit(1);
     if (error) throwDatabaseError(error);
     console.log(`[Supabase] ${table} 연결 확인 성공`);
   }

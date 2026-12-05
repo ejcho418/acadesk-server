@@ -2,24 +2,30 @@ jest.mock("../src/config/supabase", () => ({
   ...jest.requireActual("../src/config/supabase"),
   getSupabase: jest.fn(),
 }));
-jest.mock("../src/services/restaurants.service");
-jest.mock("../src/services/submissions.service");
+jest.mock("../src/services/students.service");
+jest.mock("../src/services/classes.service");
+jest.mock("../src/services/teachers.service");
 jest.mock("../src/services/users.service");
+jest.mock("../src/services/exams.service");
+jest.mock("../src/services/snapshots.service");
+jest.mock("../src/services/books.service");
+jest.mock("../src/services/handouts.service");
+jest.mock("../src/services/timetable.service");
+jest.mock("../src/services/progress.service");
+jest.mock("../src/services/payments.service");
 import request from "supertest";
 import createApp from "../src/app";
 import { getSupabase } from "../src/config/supabase";
-import * as restaurants from "../src/services/restaurants.service";
-import * as submissions from "../src/services/submissions.service";
+import * as students from "../src/services/students.service";
+import * as classes from "../src/services/classes.service";
 import * as users from "../src/services/users.service";
-import type { ProfileRow } from "../src/types/database.types";
+import type { ProfileRow, Role } from "../src/types/database.types";
 
 const profile: ProfileRow = {
   id: "11111111-1111-4111-8111-111111111111",
-  email: "user@example.test",
-  name: "사용자",
-  avatar: "",
-  provider: "email",
-  user_type: "user",
+  email: "staff@example.test",
+  name: "직원",
+  roles: [],
   is_active: true,
   created_at: "2026-01-01",
   updated_at: "2026-01-01",
@@ -34,6 +40,12 @@ const client = {
   from: jest.fn(() => profileQuery),
 };
 const app = createApp();
+function loginAs(roles: Role[]) {
+  profileQuery.maybeSingle.mockResolvedValue({
+    data: { ...profile, roles },
+    error: null,
+  });
+}
 beforeEach(() => {
   jest.clearAllMocks();
   jest
@@ -43,146 +55,191 @@ beforeEach(() => {
     data: { user: { id: profile.id } },
     error: null,
   });
-  profileQuery.maybeSingle.mockResolvedValue({
-    data: { ...profile },
-    error: null,
-  });
+  loginAs([]);
 });
-const adminRoutes: [string, string][] = [
-  ["get", "/api/users/all"],
-  ["put", `/api/users/${profile.id}/type`],
-  ["post", "/api/restaurants"],
-  ["put", "/api/restaurants/1"],
-  ["delete", "/api/restaurants/1"],
-  ["get", "/api/submissions"],
-  ["get", "/api/submissions/1"],
-  ["put", "/api/submissions/1"],
-  ["post", "/api/submissions/1/approve"],
-  ["delete", "/api/submissions/1"],
+
+type Route = [string, string];
+const ownerOnly: Route[] = [
+  ["put", "/api/payments/settings"],
+  ["get", "/api/users"],
+  ["post", "/api/users"],
+  ["put", `/api/users/${profile.id}/roles`],
+  ["delete", `/api/users/${profile.id}`],
 ];
-test.each(adminRoutes)("비로그인 %s %s 요청은 401", async (method, url) => {
+const managerWrite: Route[] = [
+  ["post", "/api/students"],
+  ["put", "/api/students/1"],
+  ["post", "/api/classes"],
+  ["put", "/api/classes/1"],
+  ["put", "/api/classes/1/students/2"],
+  ["delete", "/api/classes/1/students/2"],
+  ["post", "/api/teachers"],
+  ["put", "/api/teachers/1"],
+  ["post", "/api/exams"],
+  ["post", "/api/exams/copy"],
+  ["put", "/api/exams/1"],
+  ["delete", "/api/exams/1"],
+  ["post", "/api/books"],
+  ["put", "/api/books/1"],
+  ["delete", "/api/books/1"],
+  ["post", "/api/timetable/rows"],
+  ["put", "/api/timetable/rows/1"],
+  ["delete", "/api/timetable/rows/1"],
+  ["put", "/api/timetable/columns/1"],
+  ["post", "/api/timetable/cells/1/students"],
+  ["put", "/api/timetable/cells/1/students/2"],
+  ["delete", "/api/timetable/cells/1/students/2"],
+  ["post", "/api/timetable/cells/1/fill"],
+  ["post", "/api/timetable/reset"],
+  // 월별 학생 명단(전화번호·수납 정보 포함)은 읽기도 원장·실장만 가능합니다.
+  ["get", "/api/snapshots"],
+  ["post", "/api/snapshots"],
+  ["get", "/api/snapshots/2026-11"],
+];
+const paymentRoutes: Route[] = [
+  ["get", "/api/payments/settings"],
+  ["put", "/api/payments/templates/edu"],
+  ["delete", "/api/payments/templates/edu"],
+  ["get", "/api/payments/invoices"],
+  ["get", "/api/payments/lines"],
+  ["get", "/api/payments/students/1/books"],
+  ["put", "/api/payments/invoices/1/2026-12"],
+  ["put", "/api/payments/invoices/1/2026-12/paid"],
+  ["put", "/api/payments/invoices/1/2026-12/sent"],
+  ["put", "/api/payments/invoices/1/2026-12/book"],
+];
+const staffRead: Route[] = [
+  ["get", "/api/students"],
+  ["get", "/api/students/1"],
+  ["get", "/api/classes"],
+  ["get", "/api/teachers"],
+  ["get", "/api/exams"],
+  ["get", "/api/books"],
+  ["get", "/api/timetable"],
+  ["get", "/api/books/1"],
+  ["get", "/api/classes/1/books"],
+  ["post", "/api/classes/1/books"],
+  ["delete", "/api/classes/1/books/2"],
+  ["get", "/api/classes/1/handouts"],
+  ["put", "/api/classes/1/handouts"],
+  ["get", "/api/handouts/exam"],
+  ["post", "/api/handouts/exam"],
+  ["put", "/api/handouts/exam"],
+  ["delete", "/api/handouts/exam"],
+  ["get", "/api/handouts/status"],
+  ["get", "/api/students/1/materials"],
+  ["get", "/api/students/1/progress"],
+  ["get", "/api/progress"],
+  ["put", "/api/progress"],
+];
+const all = [...ownerOnly, ...managerWrite, ...paymentRoutes, ...staffRead];
+const call = (route: Route, token = "token") =>
+  request(app)
+    [route[0] as "get"](route[1])
+    .set("Authorization", `Bearer ${token}`)
+    .send({});
+
+test.each(all)("비로그인 %s %s 요청은 401", async (method, url) => {
   const result = await request(app)[method as "get"](url);
   expect(result.status).toBe(401);
   expect(getSupabase).not.toHaveBeenCalled();
 });
-test.each(adminRoutes)("일반 사용자 %s %s 요청은 403", async (method, url) => {
-  const result = await request(app)
-    [method as "get"](url)
-    .set("Authorization", "Bearer user-token");
-  expect(result.status).toBe(403);
+test.each(all)("역할이 없는 계정의 %s %s 요청은 403", async (...route) => {
+  loginAs([]);
+  expect((await call(route)).status).toBe(403);
 });
-test.each(adminRoutes)(
-  "관리자 %s %s 요청은 컨트롤러로 전달",
-  async (method, url) => {
-    profileQuery.maybeSingle.mockResolvedValue({
-      data: { ...profile, user_type: "admin" },
-      error: null,
-    });
-    const result = await request(app)
-      [method as "get"](url)
-      .set("Authorization", "Bearer admin-token")
-      .send({ status: "rejected", userType: "user" });
-    expect([200, 201, 204]).toContain(result.status);
+test.each([...ownerOnly, ...managerWrite, ...paymentRoutes])(
+  "선생의 %s %s 요청은 403",
+  async (...route) => {
+    loginAs(["teacher"]);
+    expect((await call(route)).status).toBe(403);
   },
 );
-test("공개 맛집 조회와 health는 인증을 요구하지 않는다", async () => {
-  jest.mocked(restaurants.getAllRestaurants).mockResolvedValue([]);
-  expect((await request(app).get("/api/restaurants")).body).toEqual({
-    data: [],
-  });
-  expect((await request(app).get("/health")).body).toEqual({ status: "ok" });
-  expect(client.auth.getUser).not.toHaveBeenCalled();
+test.each(staffRead)("선생의 %s %s 조회는 허용", async (...route) => {
+  loginAs(["teacher"]);
+  expect([200, 201]).toContain((await call(route)).status);
 });
+test.each(ownerOnly)("실장의 %s %s 요청은 403", async (...route) => {
+  loginAs(["manager"]);
+  expect((await call(route)).status).toBe(403);
+});
+test.each([...managerWrite, ...paymentRoutes, ...staffRead])(
+  "실장의 %s %s 요청은 허용",
+  async (...route) => {
+    loginAs(["manager"]);
+    expect([200, 201]).toContain((await call(route)).status);
+  },
+);
+test.each(all)("원장의 %s %s 요청은 모두 허용", async (...route) => {
+  loginAs(["owner"]);
+  expect([200, 201]).toContain((await call(route)).status);
+});
+test("한 사람이 여러 역할을 가질 수 있다(선생+실장은 실장 권한도 가진다)", async () => {
+  loginAs(["teacher", "manager"]);
+  expect([200, 201]).toContain((await call(["post", "/api/students"])).status);
+  expect((await call(["get", "/api/users"])).status).toBe(403);
+});
+
 // [이론: JWT 검증] 아래 대역은 Auth의 검증 실패를 가정해 HTTP 처리를 확인합니다.
-// 실제 JWT의 서명을 변조하거나 만료 시각을 지나서 보내는 실험은 아닙니다.
 test("만료·위조 토큰, 비활성 계정, 누락 프로필을 거절한다", async () => {
   client.auth.getUser.mockResolvedValueOnce({
     data: { user: null },
     error: { status: 401 },
   });
-  expect(
-    (
-      await request(app)
-        .get("/api/auth/me")
-        .set("Authorization", "Bearer invalid")
-    ).status,
-  ).toBe(401);
+  expect((await call(["get", "/api/auth/me"], "invalid")).status).toBe(401);
   profileQuery.maybeSingle.mockResolvedValueOnce({
     data: { ...profile, is_active: false },
     error: null,
   });
-  expect(
-    (
-      await request(app)
-        .get("/api/auth/me")
-        .set("Authorization", "Bearer token")
-    ).status,
-  ).toBe(403);
+  expect((await call(["get", "/api/auth/me"])).status).toBe(403);
   profileQuery.maybeSingle.mockResolvedValueOnce({ data: null, error: null });
-  expect(
-    (
-      await request(app)
-        .get("/api/auth/me")
-        .set("Authorization", "Bearer token")
-    ).status,
-  ).toBe(403);
+  expect((await call(["get", "/api/auth/me"])).status).toBe(403);
 });
 test("인증 서버 장애는 로그인 오류와 구별한다", async () => {
   client.auth.getUser.mockResolvedValueOnce({
     data: { user: null },
     error: { status: 503 },
   });
-  expect(
-    (
-      await request(app)
-        .get("/api/auth/me")
-        .set("Authorization", "Bearer token")
-    ).status,
-  ).toBe(503);
+  expect((await call(["get", "/api/auth/me"])).status).toBe(503);
   client.auth.getUser.mockResolvedValueOnce({
     data: { user: null },
     error: { name: "AuthRetryableFetchError", status: 0 },
   });
-  expect(
-    (
-      await request(app)
-        .get("/api/auth/me")
-        .set("Authorization", "Bearer token")
-    ).status,
-  ).toBe(503);
+  expect((await call(["get", "/api/auth/me"])).status).toBe(503);
 });
-test("프로필 응답에는 UUID와 camelCase 역할이 있다", async () => {
-  const response = await request(app)
-    .get("/api/auth/me")
-    .set("Authorization", "Bearer token");
+test("역할이 없는 계정도 /me로 자신의 프로필(승인 대기)을 확인할 수 있다", async () => {
+  const response = await call(["get", "/api/auth/me"]);
+  expect(response.status).toBe(200);
   expect(response.body.data.user).toMatchObject({
     id: profile.id,
-    userType: "user",
+    roles: [],
     isActive: true,
   });
   expect(response.body.data.user).not.toHaveProperty("password");
   expect(client.auth.getUser).toHaveBeenCalledWith("token");
 });
-test("제보·프로필 수정은 검증한 사용자로 서비스를 호출한다", async () => {
+test("컨트롤러는 검증한 사용자와 요청 값을 서비스에 전달한다", async () => {
+  loginAs(["teacher"]);
   await request(app)
-    .post("/api/submissions")
-    .set("Authorization", "Bearer token")
-    .send({ submitterId: "forged" });
-  expect(submissions.createSubmission).toHaveBeenCalledWith(
-    { submitterId: "forged" },
-    expect.objectContaining({ id: profile.id }),
+    .get("/api/students?q=민&classId=2")
+    .set("Authorization", "Bearer token");
+  expect(students.listStudents).toHaveBeenCalledWith(
+    expect.objectContaining({ id: profile.id, roles: ["teacher"] }),
+    expect.objectContaining({ q: "민", classId: "2" }),
   );
   await request(app)
     .put("/api/users/profile")
     .set("Authorization", "Bearer token")
-    .send({ name: "이름" });
+    .send({ name: "이름", roles: ["owner"] });
   expect(users.updateProfile).toHaveBeenCalledWith(profile.id, {
     name: "이름",
+    roles: ["owner"],
   });
+  expect(classes.listClasses).not.toHaveBeenCalled();
 });
 test("CORS는 허용한 클라이언트의 Authorization 사전 요청을 허용한다", async () => {
   const response = await request(app)
-    .options("/api/users/all")
+    .options("/api/users")
     .set("Origin", "http://localhost:5173")
     .set("Access-Control-Request-Method", "GET")
     .set("Access-Control-Request-Headers", "authorization");
@@ -192,9 +249,9 @@ test("CORS는 허용한 클라이언트의 Authorization 사전 요청을 허용
   );
   expect(response.headers["access-control-allow-credentials"]).toBeUndefined();
 });
-test("로그인은 Auth에 맡기고 등록되지 않은 작업은 404로 응답한다", async () => {
+test("health는 인증 없이 응답하고 등록되지 않은 경로는 404", async () => {
+  expect((await request(app).get("/health")).body).toEqual({ status: "ok" });
+  expect(client.auth.getUser).not.toHaveBeenCalled();
   expect((await request(app).post("/api/auth/login")).status).toBe(404);
-  expect((await request(app).post("/api/restaurants/unregistered-action")).status).toBe(
-    404,
-  );
+  expect((await request(app).get("/api/restaurants")).status).toBe(404);
 });

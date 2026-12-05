@@ -1,0 +1,19 @@
+# Render Blueprint — 아카데스크 서버 (Express)
+# 값이 비어 있는 키(sync: false)는 Render 화면에서 직접 입력합니다. 저장소에는 넣지 않습니다.
+services:
+  - type: web
+    name: acadesk-server
+    runtime: node
+    plan: free
+    buildCommand: npm ci --include=dev && npm run build   # tsc가 devDependencies에 있어 dev도 함께 설치
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SECRET_KEY
+        sync: false
+      - key: CLIENT_URL        # 배포된 클라이언트 주소 (여러 개면 쉼표로 구분, 끝에 / 없이)
+        sync: false
