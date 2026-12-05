@@ -4,7 +4,6 @@ import type { ClassRow, EnrollmentRow, TtCellRow, TtRowRow } from "../types/data
 import HttpError from "../utils/httpError";
 import { idList, numericId, objectBody, textField } from "../utils/input";
 import { setTeachers, withTeachers } from "./classes.service";
-import { visibleClassIds } from "./access";
 
 const WEEK = "월화수목금토일";
 const dayRank = (days: string) => WEEK.indexOf(days[0] ?? "") + days.length / 100;
@@ -96,7 +95,6 @@ async function syncDays(studentIds: number[]) {
 
 export async function getTimetable(actor: AppUser) {
   const db = getSupabase();
-  const visible = await visibleClassIds(actor);
   const all = (await must(await db.from("classes").select("*").order("position").order("id"))) ?? [];
   const classes = all.filter((c) => c.days);
   const groupDays = [...new Set(classes.map((c) => c.days))].sort(byDays);
@@ -119,7 +117,8 @@ export async function getTimetable(actor: AppUser) {
 
   const groups = groupDays.map((days) => {
     const cols = classes.filter((c) => c.days === days);
-    const shown = visible === null ? cols : cols.filter((c) => visible.includes(c.id));
+    // 시간표는 선생님 계정도 전체를 봅니다(mine으로 내 반만 표시). 다른 화면(학생 목록·결제 등)의 제한은 그대로예요.
+    const shown = cols;
     const shownIds = new Set(shown.map((c) => c.id));
     const rows = rowsAll
       .filter((r) => r.days === days)

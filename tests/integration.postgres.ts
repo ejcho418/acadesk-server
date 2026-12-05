@@ -175,7 +175,7 @@ test("반 목록에는 내가 맡은 반(mine)과 재원 학생 수가 들어간
   await db.exec("update public.students set is_active=true where id=2");
 });
 
-type Grid = { groups: { days: string; columns: { classId: number; room: string; teachers: { id: number }[] }[]; rows: { id: number; label: string; cells: { id: number; classId: number; span: number; same: boolean; students: { id: number; tag: string }[] }[] }[] }[]; hasBaseline: boolean };
+type Grid = { groups: { days: string; columns: { classId: number; room: string; mine: boolean; teachers: { id: number }[] }[]; rows: { id: number; label: string; cells: { id: number; classId: number; span: number; same: boolean; students: { id: number; tag: string }[] }[] }[] }[]; hasBaseline: boolean };
 const grid = async (who: ReturnType<typeof api> = manager) => (await who.get("/api/timetable")).body.data as Grid;
 const daysOf = async (id: number) => (await db.query<{ attend_days: string }>("select attend_days from public.students where id=$1", [id])).rows[0]!.attend_days;
 
@@ -305,12 +305,13 @@ test("시간표: 줄 추가·이름 바꾸기·삭제(학생 있는 줄은 거�
   assert.ok((await db.query("select 1 from public.enrollments where student_id=4")).rows.length >= 0);
 });
 
-test("시간표: 선생은 맡은 반만 보고 고칠 수 없다. 반 배정·등록은 첫 칸에 앉힌다", async () => {
+test("시간표: 선생도 전체 시간표를 보지만(내 반은 mine 표시) 고칠 수 없다. 반 배정·등록은 첫 칸에 앉힌다", async () => {
   const mine = await grid(teacher);
-  assert.ok(mine.groups.every((g) => g.columns.every((c) => c.teachers.length >= 0)));
-  const classIds = mine.groups.flatMap((g) => g.columns.map((c) => c.classId));
+  const ids = (g: Grid) => g.groups.flatMap((x) => x.columns.map((c) => c.classId)).sort();
+  assert.deepEqual(ids(mine), ids(await grid(manager)));
+  const own = mine.groups.flatMap((g) => g.columns.filter((c) => c.mine).map((c) => c.classId)).sort();
   const vis = (await teacher.get("/api/classes")).body.data.classes.map((c: { id: number }) => c.id);
-  assert.deepEqual([...classIds].sort(), [...vis].sort());
+  assert.deepEqual(own, [...vis].sort());
   assert.equal((await teacher.post("/api/timetable/rows", { days: "금/토", label: "x" })).status, 403);
   assert.equal((await teacher.post("/api/timetable/reset")).status, 403);
   assert.equal((await teacher.put("/api/timetable/columns/1", { room: "x" })).status, 403);
