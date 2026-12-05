@@ -637,3 +637,14 @@ revoke all on function public.promote_acadesk_students(integer),public.acadesk_t
 grant execute on function public.promote_acadesk_students(integer),public.set_acadesk_user_roles(uuid,text[]),public.deactivate_acadesk_account(uuid),public.take_acadesk_snapshot(uuid,text) to service_role;
 notify pgrst,'reload schema';
 commit;
+
+-- ── v10: 교재 자료 보관 위치 ──
+-- 한 교재가 마이박스(개인)·마이박스(공유)·로컬 하드 여러 곳에 있을 수 있어서 위치를 여러 개 표시합니다. 경로는 메모로만 적습니다.
+alter table public.books add column if not exists locations text[] not null default '{}';
+alter table public.books add column if not exists location_note text not null default '';
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'acadesk_book_locations') then
+    alter table public.books add constraint acadesk_book_locations
+      check (locations <@ array['마이박스 개인','마이박스 공유','로컬 하드']::text[] and length(location_note) <= 300);
+  end if;
+end $$;

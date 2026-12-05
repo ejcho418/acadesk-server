@@ -52,6 +52,12 @@ test("교재: 등록·이름 자동 생성·중복·수정·보관(삭제)과 �
   assert.equal(reg.status, 201);
   assert.equal(reg.body.data.book.price, 25000);
   assert.equal((await manager.post("/api/books", { kind: "정규발행교재", name: "특급기출" })).status, 409);
+  // 자료 보관 위치(마이박스 개인·공유·로컬 하드)는 여러 곳을 저장하고, 정해진 3곳 밖은 거절한다
+  const loc = await manager.put(`/api/books/${reg.body.data.book.id}`, { locations: ["로컬 하드", "마이박스 개인"], locationNote: "영어/내신" });
+  assert.equal(loc.status, 200);
+  assert.deepEqual(loc.body.data.book.locations, ["마이박스 개인", "로컬 하드"]);
+  assert.equal(loc.body.data.book.locationNote, "영어/내신");
+  assert.equal((await manager.put(`/api/books/${reg.body.data.book.id}`, { locations: ["USB"] })).status, 400);
   const site = await manager.post("/api/books", { kind: "사이트교재", source: "위메북", level: "고등", grade: 1, publisher: "모의고사", year: 2025, month: 9, range: "변형문제", type: "변형문제" });
   assert.equal(site.status, 201);
   assert.equal(site.body.data.book.name, "위메북 고1 모의고사 2025년 9월 변형문제");

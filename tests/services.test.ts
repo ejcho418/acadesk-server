@@ -614,7 +614,7 @@ describe("월별 학생 스냅샷", () => {
 describe("교재", () => {
   const bookRow = {
     id: 7, name: "특급기출", kind: "정규발행교재", source: "특급기출", publisher: "", type: "기출·예상", level: "", grade: null,
-    range_text: "", year: null, month: null, paper_count: 8, has_pdf: false, memo: "", price: 25000, series: "", term: null,
+    range_text: "", year: null, month: null, paper_count: 8, has_pdf: false, memo: "", price: 25000, locations: [] as string[], location_note: "", series: "", term: null,
     is_active: true, created_at: "", updated_at: "2026-12-01",
   };
   test("정규발행교재 등록은 허용한 필드만 저장하고 같은 이름이 없는지 먼저 본다", async () => {
@@ -623,6 +623,18 @@ describe("교재", () => {
     expect(has("books", "eq", "name", "특급기출")).toBe(true);
     expect(has("books", "insert", { kind: "정규발행교재", name: "특급기출", source: "특급기출", type: "기출·예상", paper_count: 8, has_pdf: false, price: 25000, is_active: true })).toBe(true);
     expect(result).toMatchObject({ id: 7, paperCount: 8, price: 25000, grade: 0 });
+  });
+  test("자료 보관 위치는 정해진 3곳만 받고 중복을 없애 정해진 순서로 저장하며 응답에도 내려간다", async () => {
+    responses.books = [{ data: null, error: null }, { data: { ...bookRow, locations: ["마이박스 공유", "로컬 하드"], location_note: "영어/족보닷컴" }, error: null }];
+    const result = await books.createBook({ kind: "정규발행교재", name: "족보", locations: ["로컬 하드", "마이박스 공유", "로컬 하드"], locationNote: " 영어/족보닷컴 " });
+    expect(has("books", "insert", { kind: "정규발행교재", name: "족보", locations: ["마이박스 공유", "로컬 하드"], location_note: "영어/족보닷컴", is_active: true })).toBe(true);
+    expect(result).toMatchObject({ locations: ["마이박스 공유", "로컬 하드"], locationNote: "영어/족보닷컴" });
+    for (const bad of [{ locations: ["USB"] }, { locations: "로컬 하드" }, { locationNote: "가".repeat(301) }]) {
+      calls = [];
+      client.from.mockClear();
+      await expect(books.createBook({ kind: "정규발행교재", name: "책", ...bad })).rejects.toMatchObject({ statusCode: 400 });
+      expect(client.from).not.toHaveBeenCalled();
+    }
   });
   test("사이트교재 이름은 사이트·학년·출판사·시행 연월·범위로 자동으로 만든다", async () => {
     responses.books = [{ data: null, error: null }, { data: { ...bookRow, id: 8 }, error: null }];

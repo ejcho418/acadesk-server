@@ -13,6 +13,7 @@ import {
 } from "../utils/input";
 import { canSeePayment } from "./access";
 
+export const LOCATIONS = ["마이박스 개인", "마이박스 공유", "로컬 하드"] as const;
 export const KINDS = ["정규발행교재", "사이트교재"] as const;
 const LEVELS = ["", "초등", "중등", "고등"] as const;
 
@@ -32,6 +33,8 @@ export function bookResponse(row: BookRow, withPrice = true) {
     paperCount: row.paper_count,
     hasPdf: row.has_pdf,
     memo: row.memo,
+    locations: row.locations ?? [],
+    locationNote: row.location_note ?? "",
     series: row.series,
     term: row.term,
     isActive: row.is_active,
@@ -81,6 +84,12 @@ function bookFields(input: Record<string, unknown>, partial: boolean, allowPrice
   if (has("paperCount")) f.paper_count = intField(input.paperCount, "paperCount", 0, 9999);
   if (has("hasPdf")) f.has_pdf = booleanField(input.hasPdf, "hasPdf");
   if (has("memo")) f.memo = textField(input.memo, "memo", false, 500);
+  if (has("locations")) {
+    if (!Array.isArray(input.locations)) throw new HttpError(400, "locations는 목록이어야 합니다.");
+    const picked = input.locations.map((x) => choiceField(x, "locations", LOCATIONS));
+    f.locations = LOCATIONS.filter((x) => picked.includes(x));
+  }
+  if (has("locationNote")) f.location_note = textField(input.locationNote, "locationNote", false, 300);
   if (has("series")) f.series = textField(input.series, "series", false, 80);
   if (has("term")) {
     const term = input.term === null ? 0 : intField(input.term, "term", 0, 2);

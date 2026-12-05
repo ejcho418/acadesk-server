@@ -105,6 +105,8 @@ export type BookRow = {
   has_pdf: boolean;
   memo: string;
   price: number;
+  locations: string[];
+  location_note: string;
   series: string;
   term: 1 | 2 | null;
   is_active: boolean;
