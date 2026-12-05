@@ -28,3 +28,7 @@ export const deactivate = asyncHandler(async (req, res) => {
   await service.deactivateAccount(req.params.userId);
   res.json({ success: true, message: "계정을 비활성화했습니다." });
 });
+export const leave = asyncHandler(async (req, res) => {
+  await service.deactivateAccount(req.auth!.id);
+  res.json({ success: true, message: "탈퇴 처리했습니다." });
+});

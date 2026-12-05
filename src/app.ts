@@ -7,6 +7,7 @@ import snapshotsRouter from "./routes/snapshots.routes";
 import booksRouter from "./routes/books.routes";
 import progressRouter from "./routes/progress.routes";
 import paymentsRouter from "./routes/payments.routes";
+import academyRouter from "./routes/academy.routes";
 import timetableRouter from "./routes/timetable.routes";
 import handoutsRouter from "./routes/handouts.routes";
 import teachersRouter from "./routes/teachers.routes";
@@ -45,6 +46,7 @@ export default function createApp(): Express {
   app.use("/api/timetable", timetableRouter);
   app.use("/api/progress", progressRouter);
   app.use("/api/payments", paymentsRouter);
+  app.use("/api/academy", academyRouter);
   app.use("/api/snapshots", snapshotsRouter);
   app.use(notFound);
   app.use(errorHandler);

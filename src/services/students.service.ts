@@ -166,6 +166,35 @@ export async function createStudent(value: unknown) {
   return studentResponse(data!);
 }
 
+// 엑셀 업로드: 여러 명을 한 번에 등록합니다. 전부 검증한 뒤 한 번에 넣으므로 일부만 들어가는 일이 없습니다.
+export async function createStudents(value: unknown) {
+  const input = objectBody(value);
+  if (!Array.isArray(input.students) || input.students.length < 1 || input.students.length > 300)
+    throw new HttpError(400, "'students'는 1~300명의 목록이어야 합니다.");
+  const rows = input.students.map((raw, i) => {
+    try {
+      // 한 번에 넣을 때는 모든 줄의 칸이 같아야 하므로 빠진 값은 기본값으로 채웁니다.
+      return {
+        birth_year: null, student_phone: "", parent_phone: "", attend_days: "", partner: "", family: [], pay_method: "현장결제", pay_tel: "", level: "",
+        ...(studentFields(objectBody(raw), false) as StudentInsert),
+      } as StudentInsert;
+    } catch (e) {
+      if (e instanceof HttpError) throw new HttpError(400, `${i + 1}번째 학생: ${e.message}`);
+      throw e;
+    }
+  });
+  const names = rows.map((r) => r.name);
+  const dup = names.find((n, i) => names.indexOf(n) !== i);
+  if (dup) throw new HttpError(409, `같은 이름이 두 번 들어 있어요: ${dup}`);
+  const db = getSupabase();
+  const exist = await db.from("students").select("name").in("name", names);
+  if (exist.error) throwDatabaseError(exist.error);
+  if (exist.data?.length) throw new HttpError(409, `이미 있는 이름이에요: ${exist.data.map((x) => x.name).slice(0, 5).join(", ")}`);
+  const made = await db.from("students").insert(rows).select("id");
+  if (made.error) throwDatabaseError(made.error);
+  return { created: made.data?.length ?? rows.length };
+}
+
 export async function updateStudent(rawId: string, value: unknown) {
   const id = numericId(rawId);
   const fields = studentFields(objectBody(value), true);

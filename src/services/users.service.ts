@@ -2,7 +2,7 @@ import { getSupabase, throwDatabaseError } from "../config/supabase";
 import { profileResponse } from "../types/auth.types";
 import { ROLES, type Role } from "../types/database.types";
 import HttpError from "../utils/httpError";
-import { emailField, objectBody, textField, uuid } from "../utils/input";
+import { emailField, objectBody, phoneField, textField, uuid } from "../utils/input";
 
 export function roleList(value: unknown): Role[] {
   if (
@@ -17,6 +17,18 @@ export function roleList(value: unknown): Role[] {
   return value as Role[];
 }
 
+// 마지막 접속 시각은 Auth가 알고 있습니다. 못 가져와도 목록은 그대로 보여 줍니다.
+async function lastSignIns(): Promise<Map<string, string>> {
+  try {
+    const admin = getSupabase().auth?.admin;
+    if (!admin?.listUsers) return new Map();
+    const { data, error } = await admin.listUsers({ page: 1, perPage: 200 });
+    if (error) return new Map();
+    return new Map(data.users.map((u) => [u.id, u.last_sign_in_at ?? ""]));
+  } catch {
+    return new Map();
+  }
+}
 export async function getAllUsers() {
   const { data, error } = await getSupabase()
     .from("profiles")
@@ -24,16 +36,27 @@ export async function getAllUsers() {
     .eq("is_active", true)
     .order("created_at", { ascending: true });
   if (error) throwDatabaseError(error);
-  return (data ?? []).map(profileResponse);
+  const seen = await lastSignIns();
+  return (data ?? []).map((row) => ({ ...profileResponse(row), lastSignInAt: seen.get(row.id) || null }));
 }
-// 본인 이름만 수정할 수 있습니다. 역할·활성 상태는 이 경로로 바꿀 수 없습니다.
+const NOTIFY_KEY = /^[a-z][a-z0-9]{0,11}$/;
+// 본인의 이름·휴대폰·알림 설정만 고칠 수 있습니다. 역할·활성 상태는 이 경로로 바꿀 수 없습니다.
 export async function updateProfile(id: string, body: unknown) {
   const input = objectBody(body);
-  if (input.name === undefined)
-    throw new HttpError(400, "수정할 이름을 입력하세요.");
+  const patch: { name?: string; phone?: string; notify?: Record<string, boolean> } = {};
+  if (input.name !== undefined) patch.name = textField(input.name, "name", true, 80);
+  if (input.phone !== undefined) patch.phone = phoneField(input.phone, "phone");
+  if (input.notify !== undefined) {
+    const n = objectBody(input.notify);
+    const keys = Object.keys(n);
+    if (keys.length > 20 || keys.some((k) => !NOTIFY_KEY.test(k) || typeof n[k] !== "boolean"))
+      throw new HttpError(400, "알림 설정 값이 올바르지 않습니다.");
+    patch.notify = n as Record<string, boolean>;
+  }
+  if (!Object.keys(patch).length) throw new HttpError(400, "수정할 값을 입력하세요.");
   const { data, error } = await getSupabase()
     .from("profiles")
-    .update({ name: textField(input.name, "name", true, 80) })
+    .update(patch)
     .eq("id", id)
     .select("*")
     .single();

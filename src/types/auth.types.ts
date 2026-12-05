@@ -6,6 +6,8 @@ export function profileResponse(row: ProfileRow) {
     email: row.email,
     name: row.name,
     roles: row.roles,
+    phone: row.phone,
+    notify: row.notify,
     isActive: row.is_active,
     createdAt: row.created_at,
     updatedAt: row.updated_at,

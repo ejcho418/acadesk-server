@@ -17,6 +17,8 @@ async function main() {
   await db.query("select public.set_acadesk_user_roles($1,$2)", [ID.owner, ["owner"]]);
   await db.query("select public.set_acadesk_user_roles($1,$2)", [ID.manager, ["manager"]]);
   await db.query("select public.set_acadesk_user_roles($1,$2)", [ID.teacher, ["teacher"]]);
+  // 가입 승인 대기(권한 없음) 화면 점검용 더미 계정
+  await db.query("insert into auth.users values ($1,$2,$3,'{}')", ["44444444-4444-4444-8444-444444444444", "pending@example.test", JSON.stringify({ name: "대기자" })]);
   await db.exec(read("seed.sql"));
   await db.exec(`update public.teachers set profile_id='${ID.teacher}' where name='선생B';
     update public.teachers set profile_id='${ID.manager}' where name='실장';

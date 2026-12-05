@@ -25,3 +25,6 @@ export const update = asyncHandler(async (req, res) => {
     data: { student: await service.updateStudent(req.params.id, req.body) },
   });
 });
+export const createMany = asyncHandler(async (req, res) => {
+  res.status(201).json({ success: true, data: await service.createStudents(req.body) });
+});

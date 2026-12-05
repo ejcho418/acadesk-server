@@ -1,4 +1,4 @@
--- 아카데스크(AcaDesk) 스키마 v5: Supabase SQL Editor에서 실행합니다.
+-- 아카데스크(AcaDesk) 스키마 v7: Supabase SQL Editor에서 실행합니다.
 -- 여러 번 실행해도 기존 데이터를 보존하며, 이전 버전(v1: students·classes·enrollments·profiles만 있던 구조)에서도 그대로 올릴 수 있습니다.
 begin;
 
@@ -471,10 +471,60 @@ create table if not exists public.billing_settings (
 );
 insert into public.billing_settings(id) values (1) on conflict do nothing;
 
+-- ── v7: 학원 설정·내 정보 ──
+alter table public.profiles add column if not exists phone text not null default '';
+alter table public.profiles add column if not exists notify jsonb not null default '{}'::jsonb;
+alter table public.profiles drop constraint if exists acadesk_profile_extra;
+alter table public.profiles add constraint acadesk_profile_extra check (phone ~ '^[0-9+ -]{0,20}$' and jsonb_typeof(notify) = 'object');
+
+-- 학원 설정(한 줄): 학원 정보, 학년도, 시간표·교재에서 고르는 목록
+create table if not exists public.academy_settings (
+  id smallint primary key default 1 check (id = 1),
+  name text not null default '' check (length(name) <= 80),
+  tel text not null default '' check (tel ~ '^[0-9+ -]{0,20}$'),
+  biz text not null default '' check (biz ~ '^[0-9-]{0,12}$'),
+  addr text not null default '' check (length(addr) <= 200),
+  logo text not null default '' check (length(logo) <= 400000),
+  academic_year integer not null default extract(year from (now() at time zone 'Asia/Seoul'))::integer check (academic_year between 2000 and 2100),
+  term_month smallint not null default 3 check (term_month in (3, 9)),
+  rooms text[] not null default array['Study Room','Room 2','Library'],
+  day_sets text[] not null default array['월/수','화/목','월/목','월/화','월/금'],
+  slots text[] not null default array['3:30','4:00','4:30','5:00','5:30','6:00','6:30','7:00'],
+  book_sites text[] not null default '{}',
+  book_publishers text[] not null default '{}',
+  book_types text[] not null default array['분석지','최다빈출','워크북','변형문제','기출·예상','문법','수능·EBS','최다오답','문법공략','최종모의고사','수능특강','올림포스','리딩 파워'],
+  updated_at timestamptz not null default now(),
+  constraint acadesk_academy_lists check (
+    cardinality(rooms) <= 30 and cardinality(day_sets) <= 30 and cardinality(slots) <= 40
+    and cardinality(book_sites) <= 60 and cardinality(book_publishers) <= 100 and cardinality(book_types) <= 60)
+);
+insert into public.academy_settings(id) values (1) on conflict do nothing;
+
+-- 학년 올리기: 재원생의 학년을 한 단계씩 올리고 고3은 졸업(퇴원) 처리합니다. 학년도 값이 맞을 때만 한 번 실행됩니다.
+create or replace function public.promote_acadesk_students(p_year integer)
+returns table(promoted integer, graduated integer) language plpgsql security invoker set search_path='' as $$
+declare cur integer; p integer; g integer;
+begin
+  select academic_year into cur from public.academy_settings where id=1 for update;
+  if cur is distinct from p_year then raise exception 'YEAR_MISMATCH'; end if;
+  select count(*)::integer into g from public.students where is_active and grade='고3';
+  with up as (
+    update public.students set
+      grade = case grade
+        when '초1' then '초2' when '초2' then '초3' when '초3' then '초4' when '초4' then '초5' when '초5' then '초6' when '초6' then '중1'
+        when '중1' then '중2' when '중2' then '중3' when '중3' then '고1' when '고1' then '고2' when '고2' then '고3' else grade end,
+      is_active = case when grade='고3' then false else is_active end,
+      left_on = case when grade='고3' then (now() at time zone 'Asia/Seoul')::date else left_on end
+    where is_active returning 1)
+  select count(*)::integer into p from up;
+  update public.academy_settings set academic_year = cur + 1 where id=1;
+  return query select p - g, g;
+end $$;
+
 create or replace function public.acadesk_touch_updated_at() returns trigger language plpgsql set search_path='' as $$
 begin new.updated_at=now(); return new; end $$;
 do $$ declare t text; begin
-  foreach t in array array['profiles','teachers','students','classes','books','exam_schedules','tuition_rates','invoices','message_templates','billing_settings','book_prices'] loop
+  foreach t in array array['profiles','teachers','students','classes','books','exam_schedules','tuition_rates','invoices','message_templates','billing_settings','book_prices','academy_settings'] loop
     execute format('drop trigger if exists acadesk_%1$s_updated on public.%1$s', t);
     execute format('create trigger acadesk_%1$s_updated before update on public.%1$s for each row execute function public.acadesk_touch_updated_at()', t);
   end loop;
@@ -535,7 +585,7 @@ end $$;
 -- 브라우저는 Auth만 사용하고 업무 데이터는 Express의 서버용 키(service_role)로만 접근합니다.
 -- 선생님이 수납 금액을 못 보는 규칙 등 역할별 제한은 Express가 요청마다 확인합니다.
 do $$ declare t text; begin
-  foreach t in array array['profiles','teachers','students','classes','enrollments','class_teachers','books','class_books','handouts','exam_schedules','tuition_rates','invoices','invoice_items','message_templates','student_snapshots','tt_rows','tt_cells','timetable_baseline','progress_records','billing_settings','book_prices'] loop
+  foreach t in array array['profiles','teachers','students','classes','enrollments','class_teachers','books','class_books','handouts','exam_schedules','tuition_rates','invoices','invoice_items','message_templates','student_snapshots','tt_rows','tt_cells','timetable_baseline','progress_records','billing_settings','book_prices','academy_settings'] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('revoke all on table public.%I from anon, authenticated', t);
     execute format('grant select, insert, update, delete on table public.%I to service_role', t);
@@ -544,7 +594,7 @@ end $$;
 grant usage on schema public to service_role;
 grant usage,select,update on sequence public.teachers_id_seq,public.students_id_seq,public.classes_id_seq,public.books_id_seq,
   public.exam_schedules_id_seq,public.invoices_id_seq,public.invoice_items_id_seq,public.tt_rows_id_seq,public.tt_cells_id_seq to service_role;
-revoke all on function public.acadesk_touch_updated_at(),public.acadesk_handle_new_user(),public.acadesk_lock_old_snapshots(),public.set_acadesk_user_roles(uuid,text[]),public.deactivate_acadesk_account(uuid),public.take_acadesk_snapshot(uuid,text) from public,anon,authenticated;
-grant execute on function public.set_acadesk_user_roles(uuid,text[]),public.deactivate_acadesk_account(uuid),public.take_acadesk_snapshot(uuid,text) to service_role;
+revoke all on function public.promote_acadesk_students(integer),public.acadesk_touch_updated_at(),public.acadesk_handle_new_user(),public.acadesk_lock_old_snapshots(),public.set_acadesk_user_roles(uuid,text[]),public.deactivate_acadesk_account(uuid),public.take_acadesk_snapshot(uuid,text) from public,anon,authenticated;
+grant execute on function public.promote_acadesk_students(integer),public.set_acadesk_user_roles(uuid,text[]),public.deactivate_acadesk_account(uuid),public.take_acadesk_snapshot(uuid,text) to service_role;
 notify pgrst,'reload schema';
 commit;

@@ -535,3 +535,99 @@ test("수납: 설정·교육비 계산(할인·학년표)·수납 체크·청구
   // 원장도 같은 화면을 쓴다
   assert.equal((await owner.get("/api/payments/invoices?month=2026-12")).status, 200);
 });
+
+test("학원 설정: 읽기(직원)·수정(원장만)·목록 검증, 교재 기준은 비었으면 교재에서 모으고, 내 정보(휴대폰·알림)·탈퇴", async () => {
+  assert.equal((await teacher.get("/api/academy")).status, 200);
+  const first = (await manager.get("/api/academy")).body.data;
+  assert.equal(first.academicYear >= 2026, true);
+  assert.deepEqual(first.rooms, ["Study Room", "Room 2", "Library"]);
+  assert.equal(first.bookSites.includes("위메북"), true);          // 등록된 교재에서 모은 사이트
+  assert.equal(first.bookPublishers.includes("모의고사"), true);    // 사이트교재의 출판사
+  assert.equal((await manager.put("/api/academy", { name: "x" })).status, 403);
+  assert.equal((await teacher.put("/api/academy", { name: "x" })).status, 403);
+  const saved = await owner.put("/api/academy", { name: "싹영어학원", tel: "010-0000-0000", biz: "123-45-67890", addr: "수원시", termMonth: 9, rooms: ["A실", "B실"], daySets: ["월/수", "수/금"], slots: ["4:00", "5:00"], bookSites: ["위메북"], bookTypes: ["분석지", "문법"] });
+  assert.equal(saved.status, 200);
+  assert.deepEqual(saved.body.data.rooms, ["A실", "B실"]);
+  assert.deepEqual(saved.body.data.bookTypes, ["분석지", "문법"]);
+  assert.equal(saved.body.data.termMonth, 9);
+  assert.equal((await owner.put("/api/academy", { rooms: ["A", "A"] })).status, 400);              // 겹침
+  assert.equal((await owner.put("/api/academy", { slots: ["여덟시"] })).status, 400);
+  assert.equal((await owner.put("/api/academy", { termMonth: 5 })).status, 400);
+  assert.equal((await owner.put("/api/academy", { bookTypes: [] })).status, 400);
+  assert.equal((await owner.put("/api/academy", { tel: "abc" })).status, 400);
+  assert.equal((await owner.put("/api/academy", { logo: "http://x/y.png" })).status, 400);
+  assert.equal((await owner.put("/api/academy", { logo: "data:image/png;base64,iVBORw0KGgo=" })).status, 200);
+  assert.equal((await owner.put("/api/academy", { logo: "" })).body.data.logo, "");
+  // 한 칸만 바꿔도 나머지는 그대로
+  assert.equal((await owner.put("/api/academy", { addr: "화성시" })).body.data.name, "싹영어학원");
+
+  // 학년 올리기: 미리보기 → 적용(한 번만) → 졸업 처리
+  await db.exec(`insert into public.students(name,school,grade) values ('졸업예정','매탄고','고3'),('초등마지막','산남초','초6'),('이미퇴원','산남중','중2')`);
+  await db.exec(`update public.students set is_active=false where name='이미퇴원'`);
+  const prev = await owner.get("/api/academy/promote");
+  assert.equal(prev.status, 200);
+  const rows = prev.body.data.rows as { name: string; grade: string; to: string }[];
+  assert.equal(rows.find((r) => r.name === "졸업예정")!.to, "졸업");
+  assert.equal(rows.find((r) => r.name === "초등마지막")!.to, "중1");
+  assert.equal(rows.some((r) => r.name === "이미퇴원"), false);
+  assert.equal(prev.body.data.graduating, 1);
+  assert.equal((await manager.get("/api/academy/promote")).status, 403);
+  const year = prev.body.data.year as number;
+  assert.equal((await owner.post("/api/academy/promote", { year: year - 1 })).status, 409);
+  const done = await owner.post("/api/academy/promote", { year });
+  assert.equal(done.status, 200);
+  assert.equal(done.body.data.graduated, 1);
+  assert.equal(done.body.data.year, year + 1);
+  const after = (await db.query<{ name: string; grade: string; is_active: boolean; left_on: string | null }>(`select name,grade,is_active,left_on::text from public.students where name in ('졸업예정','초등마지막','이미퇴원','다솜') order by name`)).rows;
+  const by = Object.fromEntries(after.map((r) => [r.name, r]));
+  assert.equal(by["초등마지막"]!.grade, "중1");
+  assert.equal(by["다솜"]!.grade, "고2");
+  assert.equal(by["졸업예정"]!.is_active, false);
+  assert.ok(by["졸업예정"]!.left_on);
+  assert.equal(by["이미퇴원"]!.grade, "중2");                       // 퇴원생은 그대로
+  assert.equal((await owner.post("/api/academy/promote", { year })).status, 409);   // 같은 학년도로 다시는 못 올림
+  assert.equal((await owner.get("/api/academy")).body.data.academicYear, year + 1);
+
+  // 내 정보: 휴대폰·알림 설정, 형식 검사
+  const me = await teacher.put("/api/users/profile", { phone: "010-0000-0000", notify: { n3: true, n5: false } });
+  assert.equal(me.status, 200);
+  assert.equal(me.body.data.user.phone, "010-0000-0000");
+  assert.deepEqual(me.body.data.user.notify, { n3: true, n5: false });
+  assert.equal((await teacher.put("/api/users/profile", { phone: "전화" })).status, 400);
+  assert.equal((await teacher.put("/api/users/profile", { notify: { n3: "yes" } })).status, 400);
+  assert.equal((await teacher.put("/api/users/profile", {})).status, 400);
+  assert.equal((await teacher.put("/api/users/profile", { name: "새 이름" })).body.data.user.phone, "010-0000-0000");
+  // 구성원 목록(원장 전용)에는 전화·알림 없이 접속 시각 칸만 추가
+  const users = (await owner.get("/api/users")).body.data.users as { id: string; lastSignInAt: string | null }[];
+  assert.ok(users.length >= 4);
+  assert.equal(users.every((u) => "lastSignInAt" in u), true);
+  // 탈퇴: 일반 직원은 가능, 마지막 원장은 거절
+  assert.equal((await owner.del("/api/users/me")).status, 409);
+  assert.equal((await teacher2.del("/api/users/me")).status, 200);
+  assert.equal((await teacher2.get("/api/students")).status, 403);
+});
+
+test("엑셀 업로드(bulk): 한 번에 등록, 같은 이름·잘못된 줄이 하나라도 있으면 아무도 등록되지 않는다, 실장만 가능", async () => {
+  const before = (await db.query<{ n: number }>("select count(*)::int n from public.students")).rows[0]!.n;
+  const ok = await manager.post("/api/students/bulk", { students: [
+    { name: "업로드가", school: "산남중", grade: "중2", birthYear: 2012, parentPhone: "010-0000-0000", payMethod: "결제선생", payTel: "010-0000-0000", attendDays: "월/수", level: "mid" },
+    { name: "업로드나", school: "매탄고", grade: "고1", parentPhone: "010-0000-0000", partner: "형제자매" },
+  ] });
+  assert.equal(ok.status, 201);
+  assert.equal(ok.body.data.created, 2);
+  const rows = (await db.query<{ name: string; pay_method: string; partner: string; birth_year: number | null; attend_days: string }>("select name,pay_method,partner,birth_year,attend_days from public.students where name like '업로드%' order by name")).rows;
+  assert.equal(rows[0]!.pay_method, "결제선생");
+  assert.equal(rows[1]!.pay_method, "현장결제");
+  assert.equal(rows[1]!.partner, "형제자매");
+  assert.equal(rows[1]!.birth_year, null);
+  assert.equal(rows[0]!.attend_days, "월/수");
+  assert.equal((await manager.post("/api/students/bulk", { students: [{ name: "업로드가", school: "x", grade: "중1" }] })).status, 409);   // 이미 있는 이름
+  assert.equal((await manager.post("/api/students/bulk", { students: [{ name: "새로1", school: "x", grade: "중1" }, { name: "새로1", school: "y", grade: "중1" }] })).status, 409);   // 파일 안 중복
+  const bad = await manager.post("/api/students/bulk", { students: [{ name: "새로2", school: "x", grade: "중1" }, { name: "새로3", school: "x", grade: "대학" }] });
+  assert.equal(bad.status, 400);
+  assert.match(bad.body.message, /2번째/);
+  assert.equal((await manager.post("/api/students/bulk", { students: [] })).status, 400);
+  assert.equal((await db.query<{ n: number }>("select count(*)::int n from public.students where name like '새로%'")).rows[0]!.n, 0);
+  assert.equal((await db.query<{ n: number }>("select count(*)::int n from public.students")).rows[0]!.n, before + 2);
+  assert.equal((await teacher.post("/api/students/bulk", { students: [{ name: "x", school: "x", grade: "중1" }] })).status, 403);
+});

@@ -37,6 +37,8 @@ export function throwDatabaseError(error: {
       409,
       "마지막 원장의 권한을 해제하거나 계정을 비활성화할 수 없습니다.",
     );
+  if (error.message.includes("YEAR_MISMATCH"))
+    throw new HttpError(409, "이미 학년을 올린 학년도예요. 화면을 새로고침해 주세요.");
   if (error.message.includes("USER_NOT_FOUND"))
     throw new HttpError(404, "사용자를 찾을 수 없습니다.");
   if (error.message.includes("INACTIVE_USER"))

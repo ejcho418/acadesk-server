@@ -13,6 +13,7 @@ jest.mock("../src/services/handouts.service");
 jest.mock("../src/services/timetable.service");
 jest.mock("../src/services/progress.service");
 jest.mock("../src/services/payments.service");
+jest.mock("../src/services/academy.service");
 import request from "supertest";
 import createApp from "../src/app";
 import { getSupabase } from "../src/config/supabase";
@@ -26,6 +27,8 @@ const profile: ProfileRow = {
   email: "staff@example.test",
   name: "직원",
   roles: [],
+  phone: "",
+  notify: {},
   is_active: true,
   created_at: "2026-01-01",
   updated_at: "2026-01-01",
@@ -61,6 +64,9 @@ beforeEach(() => {
 type Route = [string, string];
 const ownerOnly: Route[] = [
   ["put", "/api/payments/settings"],
+  ["put", "/api/academy"],
+  ["get", "/api/academy/promote"],
+  ["post", "/api/academy/promote"],
   ["get", "/api/users"],
   ["post", "/api/users"],
   ["put", `/api/users/${profile.id}/roles`],
@@ -68,6 +74,7 @@ const ownerOnly: Route[] = [
 ];
 const managerWrite: Route[] = [
   ["post", "/api/students"],
+  ["post", "/api/students/bulk"],
   ["put", "/api/students/1"],
   ["post", "/api/classes"],
   ["put", "/api/classes/1"],
@@ -109,6 +116,7 @@ const paymentRoutes: Route[] = [
   ["put", "/api/payments/invoices/1/2026-12/book"],
 ];
 const staffRead: Route[] = [
+  ["get", "/api/academy"],
   ["get", "/api/students"],
   ["get", "/api/students/1"],
   ["get", "/api/classes"],
@@ -173,6 +181,12 @@ test.each([...managerWrite, ...paymentRoutes, ...staffRead])(
 test.each(all)("원장의 %s %s 요청은 모두 허용", async (...route) => {
   loginAs(["owner"]);
   expect([200, 201]).toContain((await call(route)).status);
+});
+test("본인 계정 탈퇴는 역할이 없어도 요청할 수 있고 서비스에 본인 ID만 전달한다", async () => {
+  loginAs([]);
+  const response = await call(["delete", "/api/users/me"]);
+  expect(response.status).toBe(200);
+  expect(users.deactivateAccount).toHaveBeenCalledWith(profile.id);
 });
 test("한 사람이 여러 역할을 가질 수 있다(선생+실장은 실장 권한도 가진다)", async () => {
   loginAs(["teacher", "manager"]);

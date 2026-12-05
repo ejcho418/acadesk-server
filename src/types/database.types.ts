@@ -7,6 +7,8 @@ export type ProfileRow = {
   email: string;
   name: string;
   roles: Role[];
+  phone: string;
+  notify: Record<string, boolean>;
   is_active: boolean;
   created_at: string;
   updated_at: string;
@@ -188,6 +190,13 @@ export type MessageTemplateRow = {
   body: string;
   updated_at: string;
 };
+export type AcademyRow = {
+  id: number; name: string; tel: string; biz: string; addr: string; logo: string;
+  academic_year: number; term_month: number;
+  rooms: string[]; day_sets: string[]; slots: string[];
+  book_sites: string[]; book_publishers: string[]; book_types: string[];
+  updated_at: string;
+};
 export type BookPriceRow = { name: string; price: number; updated_at: string };
 export type BillingSettingsRow = {
   id: number;
@@ -227,6 +236,7 @@ export interface Database {
       message_templates: Table<MessageTemplateRow, Pick<MessageTemplateRow, "kind" | "body">>;
       book_prices: Table<BookPriceRow, Pick<BookPriceRow, "name" | "price"> & Partial<BookPriceRow>>;
       billing_settings: Table<BillingSettingsRow, Partial<BillingSettingsRow>>;
+      academy_settings: Table<AcademyRow, Partial<AcademyRow>>;
       student_snapshots: Table<SnapshotRow, SnapshotRow>;
     };
     Views: Record<never, never>;
@@ -238,6 +248,10 @@ export interface Database {
       take_acadesk_snapshot: {
         Args: { p_user_id: string; p_source: "manual" | "auto" };
         Returns: SnapshotRow[];
+      };
+      promote_acadesk_students: {
+        Args: { p_year: number };
+        Returns: { promoted: number; graduated: number }[];
       };
       deactivate_acadesk_account: {
         Args: { p_user_id: string };

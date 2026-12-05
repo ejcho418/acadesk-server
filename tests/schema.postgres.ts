@@ -57,7 +57,7 @@ test("빈 DB에 구조를 만들고 재실행해도 기존 프로필·데이터�
     );
     assert.deepEqual(
       tables.rows.map((row) => row.table_name),
-      ["billing_settings","book_prices","books","class_books","class_teachers","classes","enrollments","exam_schedules","handouts","invoice_items","invoices","message_templates","profiles","progress_records","student_snapshots","students","teachers","timetable_baseline","tt_cells","tt_rows","tuition_rates"],
+      ["academy_settings","billing_settings","book_prices","books","class_books","class_teachers","classes","enrollments","exam_schedules","handouts","invoice_items","invoices","message_templates","profiles","progress_records","student_snapshots","students","teachers","timetable_baseline","tt_cells","tt_rows","tuition_rates"],
     );
     // 스키마 전에 있던 Auth 계정도 프로필이 생기고, 역할은 비어 있다.
     const profile = await fresh.query<{ name: string; roles: string[] }>(

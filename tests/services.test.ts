@@ -79,6 +79,8 @@ const actor = (roles: AppUser["roles"]): AppUser => ({
   email: "staff@example.test",
   name: "직원",
   roles,
+  phone: "",
+  notify: {},
   isActive: true,
   createdAt: "",
   updatedAt: "",
