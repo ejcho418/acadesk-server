@@ -120,6 +120,7 @@ export type HandoutRow = {
   context: "regular" | "exam";
   term_key: string;
   category: string;
+  range_kind: "교과서" | "모의고사" | "부교재";
   done: boolean;
   done_at: string | null;
 };
@@ -134,6 +135,8 @@ export type ExamScheduleRow = {
   end_date: string;
   english_date: string | null;
   range_text: string;
+  range_mock: string;
+  range_sub: string;
   created_at: string;
   updated_at: string;
 };

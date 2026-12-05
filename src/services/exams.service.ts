@@ -29,6 +29,8 @@ export function examResponse(row: ExamScheduleRow) {
     endDate: row.end_date,
     englishDate: row.english_date,
     rangeText: row.range_text,
+    rangeMock: row.range_mock,
+    rangeSub: row.range_sub,
     updatedAt: row.updated_at,
   };
 }
@@ -57,7 +59,7 @@ export async function listExams(query: { year?: unknown; semester?: unknown; kin
 
 type Values = {
   school: string; grade: string; academic_year: number; semester: 1 | 2; exam_kind: Kind;
-  start_date: string; end_date: string; english_date: string | null; range_text: string;
+  start_date: string; end_date: string; english_date: string | null; range_text: string; range_mock: string; range_sub: string;
 };
 // 시작일·끝일·영어 시험일의 관계는 DB 제약과 같은 규칙으로 먼저 확인해 알아듣기 쉬운 오류를 줍니다.
 function checkDates(v: Pick<Values, "start_date" | "end_date" | "english_date">) {
@@ -84,7 +86,10 @@ function fields(input: Record<string, unknown>, base: Partial<Values> | null): V
         ? null
         : dateField(input.englishDate, "englishDate")
       : (base?.english_date ?? null),
+    // 범위는 교과서(rangeText)·모의고사(rangeMock)·부교재(rangeSub)로 따로 적습니다.
     range_text: has("rangeText") ? textField(input.rangeText, "rangeText", false, 200) : (base?.range_text ?? ""),
+    range_mock: has("rangeMock") ? textField(input.rangeMock, "rangeMock", false, 200) : (base?.range_mock ?? ""),
+    range_sub: has("rangeSub") ? textField(input.rangeSub, "rangeSub", false, 200) : (base?.range_sub ?? ""),
   };
   checkDates(values);
   return values;
@@ -152,6 +157,8 @@ export async function copyTerm(value: unknown) {
     end_date: shift(r.end_date, shiftDays),
     english_date: r.english_date ? shift(r.english_date, shiftDays) : null,
     range_text: "",
+    range_mock: "",
+    range_sub: "",
   }));
   const { data, error } = await db
     .from("exam_schedules")

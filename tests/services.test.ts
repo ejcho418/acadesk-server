@@ -491,9 +491,17 @@ describe("시험 일정(학기·종류별 이력)", () => {
     const result = await exams.createExam({ ...base, englishDate: "2026-12-08", rangeText: " 5과 ", id: 9 });
     expect(has("exam_schedules", "insert", {
       school: "별빛중", grade: "중1", academic_year: 2026, semester: 2, exam_kind: "기말",
-      start_date: "2026-12-07", end_date: "2026-12-09", english_date: "2026-12-08", range_text: "5과",
+      start_date: "2026-12-07", end_date: "2026-12-09", english_date: "2026-12-08", range_text: "5과", range_mock: "", range_sub: "",
     })).toBe(true);
     expect(result).toMatchObject({ id: 3, academicYear: 2026, semester: 2, examKind: "기말", englishDate: "2026-12-08" });
+  });
+  test("시험범위는 교과서·모의고사·부교재로 나눠 저장한다", async () => {
+    responses.exam_schedules = [{ data: examRow, error: null }];
+    await exams.createExam({ ...base, rangeText: "3~4과", rangeMock: " 2025년 9월 ", rangeSub: "올림포스 1~3강" });
+    expect(has("exam_schedules", "insert", {
+      school: "별빛중", grade: "중1", academic_year: 2026, semester: 2, exam_kind: "기말", start_date: "2026-12-07", end_date: "2026-12-09", english_date: null,
+      range_text: "3~4과", range_mock: "2025년 9월", range_sub: "올림포스 1~3강",
+    })).toBe(true);
   });
   test.each([
     { examKind: "모의고사" }, { semester: 3 }, { semester: "1" }, { academicYear: 1999 }, { grade: "중4" },
@@ -685,8 +693,26 @@ describe("배부(일반 교재·내신 명단)", () => {
     expect(has("books", "eq", "series", "내신콘서트")).toBe(true);
     expect(has("books", "eq", "grade", 1)).toBe(true);
     expect(has("books", "eq", "term", 2)).toBe(true);
-    expect(has("handouts", "insert", { student_id: 5, book_id: 21, context: "exam", term_key: "2026-2-기말", category: "문법", done: false, done_at: null })).toBe(true);
-    expect(result).toMatchObject({ label: "내신콘서트", done: false });
+    expect(has("handouts", "insert", { student_id: 5, book_id: 21, context: "exam", term_key: "2026-2-기말", category: "문법", range_kind: "교과서", done: false, done_at: null })).toBe(true);
+    expect(result).toMatchObject({ label: "내신콘서트", done: false, rangeKind: "교과서" });
+  });
+  test("내신 명단 추가: 모의고사·부교재 구분을 함께 저장하고, 알 수 없는 구분은 400", async () => {
+    responses.students = [{ data: stu, error: null }];
+    responses.books = [{ data: null, error: null }, { data: [series], error: null }];
+    responses.handouts = [{ data: null, error: null }, { data: null, error: null }];
+    const result = await handouts.addExamBook(actor(["manager"]), { studentId: 5, term: "2026-2-기말", category: "문법", bookName: "내신콘서트", rangeKind: "모의고사" });
+    expect(has("handouts", "insert", { student_id: 5, book_id: 21, context: "exam", term_key: "2026-2-기말", category: "문법", range_kind: "모의고사", done: false, done_at: null })).toBe(true);
+    expect(result).toMatchObject({ rangeKind: "모의고사" });
+    responses.students = [{ data: stu, error: null }];
+    await expect(handouts.addExamBook(actor(["manager"]), { studentId: 5, term: "2026-2-기말", category: "문법", bookName: "내신콘서트", rangeKind: "숙제" })).rejects.toMatchObject({ statusCode: 400 });
+  });
+  test("내신 줄의 구분(교과서·모의고사·부교재)만 따로 바꿀 수 있고, 바꿀 값이 없으면 400", async () => {
+    responses.students = [{ data: stu, error: null }];
+    responses.handouts = [{ data: { student_id: 5 }, error: null }];
+    await handouts.setExamDone(actor(["manager"]), { studentId: 5, bookId: 21, term: "2026-2-기말", rangeKind: "부교재" });
+    expect(has("handouts", "update", { range_kind: "부교재" })).toBe(true);
+    await expect(handouts.setExamDone(actor(["manager"]), { studentId: 5, bookId: 21, term: "2026-2-기말" })).rejects.toMatchObject({ statusCode: 400 });
+    await expect(handouts.setExamDone(actor(["manager"]), { studentId: 5, bookId: 21, term: "2026-2-기말", rangeKind: "x" })).rejects.toMatchObject({ statusCode: 400 });
   });
   test("목록에 없는 이름은 교재로 새로 등록하고, 이미 있는 칸이면 409", async () => {
     responses.students = [{ data: stu, error: null }];

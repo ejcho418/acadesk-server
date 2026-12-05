@@ -307,6 +307,22 @@ do $$ begin
   end if;
 end $$;
 
+-- ── v8: 시험범위·배부 교재를 교과서 / 모의고사 / 부교재로 나눕니다 ──
+-- 고등 내신은 교과서·모의고사·부교재를 함께 내는 학교가 있어서, 시험 일정에 종류별 범위를 따로 적고(range_text는 교과서 범위),
+-- 내신 배부 교재마다 어느 범위용인지(range_kind)를 적습니다. 기존 데이터는 모두 교과서로 시작합니다.
+alter table public.exam_schedules
+  add column if not exists range_mock text not null default '',
+  add column if not exists range_sub text not null default '';
+alter table public.handouts add column if not exists range_kind text not null default '교과서';
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'acadesk_exam_ranges') then
+    alter table public.exam_schedules add constraint acadesk_exam_ranges check (length(range_mock) <= 200 and length(range_sub) <= 200);
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'acadesk_handout_range_kind') then
+    alter table public.handouts add constraint acadesk_handout_range_kind check (range_kind in ('교과서','모의고사','부교재'));
+  end if;
+end $$;
+
 -- ── 월별 학생 명단 스냅샷(교육청 점검 대비) ──
 -- 학생 정보가 바뀔 때마다 저장하지 않고, 달마다 그 시점의 재원생 전체를 한 번 저장합니다.
 -- 이번 달 스냅샷은 다시 저장(덮어쓰기)할 수 있지만, 지난달 이전 스냅샷은 수정·삭제할 수 없습니다.

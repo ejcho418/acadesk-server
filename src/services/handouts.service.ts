@@ -4,6 +4,7 @@ import type { BookRow, HandoutRow, StudentRow } from "../types/database.types";
 import HttpError from "../utils/httpError";
 import {
   booleanField,
+  choiceField,
   idList,
   numericId,
   objectBody,
@@ -12,6 +13,8 @@ import {
 } from "../utils/input";
 import { visibleClassIds, visibleStudentIds } from "./access";
 
+// 내신 시험범위·배부 교재의 구분(고등은 교과서·모의고사·부교재를 함께 내는 학교가 있습니다)
+export const RANGE_KINDS = ["교과서", "모의고사", "부교재"] as const;
 const TERM_KEY = /^\d{4}-[12]-(중간|기말)$/;
 export function termKeyField(value: unknown, field = "term"): string {
   const text = textField(value, field, true, 20);
@@ -249,7 +252,7 @@ export async function listExam(actor: AppUser, query: { term?: unknown }) {
   if (!term || (ids !== null && !ids.length)) return { term, terms, rows: [] };
   let request = db
     .from("handouts")
-    .select("student_id,book_id,category,done,term_key")
+    .select("student_id,book_id,category,range_kind,done,term_key")
     .eq("context", "exam")
     .eq("term_key", term);
   if (ids !== null) request = request.in("student_id", ids);
@@ -283,6 +286,7 @@ export async function listExam(actor: AppUser, query: { term?: unknown }) {
         isActive: s.is_active,
         level: s.level,
         category: r.category,
+        rangeKind: r.range_kind,
         done: r.done,
         book: bookBrief(b),
         // 내신 명단 칸에 적는 이름: 통합본이면 시리즈 이름("내신콘서트"), 아니면 교재 이름
@@ -299,6 +303,7 @@ export async function addExamBook(actor: AppUser, value: unknown) {
     : (() => { throw new HttpError(400, "'studentId'가 올바르지 않습니다."); })();
   const term = termKeyField(input.term);
   const category = textField(input.category, "category", true, 40);
+  const rangeKind = input.rangeKind === undefined ? "교과서" : choiceField(input.rangeKind, "rangeKind", RANGE_KINDS);
   const student = await loadStudent(actor, studentId);
   const book = await resolveBook(input, { grade: student.grade, termKey: term, type: category });
   const dup = await getSupabase()
@@ -317,11 +322,12 @@ export async function addExamBook(actor: AppUser, value: unknown) {
     context: "exam",
     term_key: term,
     category,
+    range_kind: rangeKind,
     done: false,
     done_at: null,
   });
   if (saved.error) throwDatabaseError(saved.error);
-  return { studentId, term, category, book: bookBrief(book), label: book.series || book.name, done: false };
+  return { studentId, term, category, rangeKind, book: bookBrief(book), label: book.series || book.name, done: false };
 }
 
 function examKeyInput(input: Record<string, unknown>) {
@@ -337,11 +343,19 @@ function examKeyInput(input: Record<string, unknown>) {
 export async function setExamDone(actor: AppUser, value: unknown) {
   const input = objectBody(value);
   const { studentId, bookId, term } = examKeyInput(input);
-  const done = booleanField(input.done, "done");
+  // done(받음 표시)과 rangeKind(교과서·모의고사·부교재 구분) 중 보낸 것만 바꿉니다.
+  const patch: { done?: boolean; done_at?: string | null; range_kind?: (typeof RANGE_KINDS)[number] } = {};
+  if (input.done !== undefined) {
+    const done = booleanField(input.done, "done");
+    patch.done = done;
+    patch.done_at = done ? new Date().toISOString() : null;
+  }
+  if (input.rangeKind !== undefined) patch.range_kind = choiceField(input.rangeKind, "rangeKind", RANGE_KINDS);
+  if (!Object.keys(patch).length) throw new HttpError(400, "바꿀 값(done 또는 rangeKind)이 필요합니다.");
   await loadStudent(actor, studentId);
   const { data, error } = await getSupabase()
     .from("handouts")
-    .update({ done, done_at: done ? new Date().toISOString() : null })
+    .update(patch)
     .eq("student_id", studentId)
     .eq("book_id", bookId)
     .eq("context", "exam")
@@ -407,7 +421,7 @@ export async function studentMaterials(actor: AppUser, rawId: string) {
         regular.push({ classId: c.id, className: c.name, books: books.map((b) => ({ id: b.id, name: b.series || b.name, done: doneSet.has(b.id) })) });
     }
   }
-  const exam = await db.from("handouts").select("book_id,term_key,category,done").eq("student_id", studentId).eq("context", "exam");
+  const exam = await db.from("handouts").select("book_id,term_key,category,range_kind,done").eq("student_id", studentId).eq("context", "exam");
   if (exam.error) throwDatabaseError(exam.error);
   const bookIds = [...new Set((exam.data ?? []).map((e) => e.book_id))];
   const books = bookIds.length ? await db.from("books").select("id,name,series").in("id", bookIds) : { data: [], error: null };
@@ -415,9 +429,9 @@ export async function studentMaterials(actor: AppUser, rawId: string) {
   const bById = new Map((books.data ?? []).map((b) => [b.id, b]));
   return {
     regular,
-    exam: (exam.data ?? []).flatMap((e: Pick<HandoutRow, "book_id" | "term_key" | "category" | "done">) => {
+    exam: (exam.data ?? []).flatMap((e: Pick<HandoutRow, "book_id" | "term_key" | "category" | "range_kind" | "done">) => {
       const b = bById.get(e.book_id);
-      return b ? [{ term: e.term_key, category: e.category, done: e.done, book: { id: b.id, name: b.series || b.name } }] : [];
+      return b ? [{ term: e.term_key, category: e.category, rangeKind: e.range_kind, done: e.done, book: { id: b.id, name: b.series || b.name } }] : [];
     }),
   };
 }
