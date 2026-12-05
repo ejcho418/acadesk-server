@@ -9,7 +9,7 @@ import { createFakeSupabase } from "./support/pgliteSupabase";
 // 실제 서비스 코드를 PGlite(진짜 Postgres)에 연결해 API를 끝까지 실행합니다. 스키마·제약·upsert·RPC가 모두 실제로 동작합니다.
 const schema = readFileSync(path.join(__dirname, "../supabase/schema.sql"), "utf8");
 const authBootstrap = `create role anon; create role authenticated; create role service_role bypassrls;
-  create schema auth; create table auth.users(id uuid primary key,email text,raw_user_meta_data jsonb,raw_app_meta_data jsonb);`;
+  create schema auth; create table auth.users(id uuid primary key,email text,raw_user_meta_data jsonb,raw_app_meta_data jsonb); create table auth.sessions(id uuid primary key default gen_random_uuid(),user_id uuid,created_at timestamptz default now(),refreshed_at timestamp,not_after timestamptz,user_agent text,ip inet);`;
 const ID = { owner: "11111111-1111-4111-8111-111111111111", manager: "22222222-2222-4222-8222-222222222222", teacher: "33333333-3333-4333-8333-333333333333", teacher2: "44444444-4444-4444-8444-444444444444" };
 let db: PGlite;
 let app: import("express").Express;
@@ -631,4 +631,29 @@ test("엑셀 업로드(bulk): 한 번에 등록, 같은 이름·잘못된 줄이
   assert.equal((await db.query<{ n: number }>("select count(*)::int n from public.students where name like '새로%'")).rows[0]!.n, 0);
   assert.equal((await db.query<{ n: number }>("select count(*)::int n from public.students")).rows[0]!.n, before + 2);
   assert.equal((await teacher.post("/api/students/bulk", { students: [{ name: "x", school: "x", grade: "중1" }] })).status, 403);
+});
+
+test("로그인된 기기: 본인 계정의 세션만 보이고 다른 기기를 끊을 수 있다(만료된 세션은 숨김)", async () => {
+  await db.query(`insert into auth.sessions(id,user_id,created_at,refreshed_at,user_agent,ip) values
+    ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','${ID.owner}', now() - interval '3 days', now() - interval '1 hour', 'Mozilla/5.0 (Windows NT 10.0) Chrome/120', '203.0.113.7'),
+    ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb','${ID.owner}', now() - interval '10 days', null, 'Mozilla/5.0 (iPhone) Safari/604', '198.51.100.2'),
+    ('cccccccc-cccc-4ccc-8ccc-cccccccccccc','${ID.manager}', now(), now(), 'Mozilla/5.0 Chrome', '192.0.2.9')`);
+  await db.query(`insert into auth.sessions(id,user_id,created_at,not_after,user_agent,ip) values ('dddddddd-dddd-4ddd-8ddd-dddddddddddd','${ID.owner}', now() - interval '40 days', now() - interval '1 day', 'old', '192.0.2.1')`);
+  const list = await owner.get("/api/auth/sessions");
+  assert.equal(list.status, 200);
+  const rows = list.body.data.sessions as { id: string; userAgent: string; ip: string; current: boolean; lastActiveAt: string }[];
+  assert.deepEqual(rows.map((r) => r.id), ["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"]);
+  assert.equal(rows[0]!.ip, "203.0.113.7");
+  assert.match(rows[0]!.userAgent, /Chrome/);
+  assert.equal(rows.some((r) => r.current), false); // 테스트 토큰은 JWT가 아니라 현재 세션을 알 수 없음
+  // 남의 세션은 끊을 수 없고(404), 형식이 틀리면 400
+  assert.equal((await owner.del("/api/auth/sessions/cccccccc-cccc-4ccc-8ccc-cccccccccccc")).status, 404);
+  assert.equal((await owner.del("/api/auth/sessions/not-a-uuid")).status, 400);
+  assert.equal((await manager.get("/api/auth/sessions")).body.data.sessions.length, 1);
+  // 본인의 다른 기기는 끊을 수 있고, 목록에서 사라진다
+  assert.equal((await owner.del("/api/auth/sessions/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb")).status, 200);
+  assert.equal((await owner.get("/api/auth/sessions")).body.data.sessions.length, 1);
+  assert.equal((await owner.del("/api/auth/sessions/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb")).status, 404);
+  // 비로그인은 401
+  assert.equal((await api("nobody" as keyof typeof ID).get("/api/auth/sessions")).status, 401);
 });

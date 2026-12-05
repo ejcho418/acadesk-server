@@ -15,7 +15,7 @@ const ownerId = "11111111-1111-4111-8111-111111111111";
 const teacherId = "22222222-2222-4222-8222-222222222222";
 // 로컬 검사에만 Supabase Auth의 역할·계정 테이블을 준비합니다. 실제 Supabase 프로젝트에는 이미 있습니다.
 const authBootstrap = `create role anon; create role authenticated; create role service_role bypassrls;
-  create schema auth; create table auth.users(id uuid primary key,email text,raw_user_meta_data jsonb,raw_app_meta_data jsonb);`;
+  create schema auth; create table auth.users(id uuid primary key,email text,raw_user_meta_data jsonb,raw_app_meta_data jsonb); create table auth.sessions(id uuid primary key default gen_random_uuid(),user_id uuid,created_at timestamptz default now(),refreshed_at timestamp,not_after timestamptz,user_agent text,ip inet);`;
 let db: PGlite;
 const q = async <T>(sql: string, params: unknown[] = []) =>
   (await db.query<T>(sql, params)).rows;

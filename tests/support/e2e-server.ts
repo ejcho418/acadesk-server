@@ -11,7 +11,7 @@ const ID = { owner: "11111111-1111-4111-8111-111111111111", manager: "22222222-2
 async function main() {
   const db = new PGlite();
   await db.exec(`create role anon; create role authenticated; create role service_role bypassrls;
-    create schema auth; create table auth.users(id uuid primary key,email text,raw_user_meta_data jsonb,raw_app_meta_data jsonb);`);
+    create schema auth; create table auth.users(id uuid primary key,email text,raw_user_meta_data jsonb,raw_app_meta_data jsonb); create table auth.sessions(id uuid primary key default gen_random_uuid(),user_id uuid,created_at timestamptz default now(),refreshed_at timestamp,not_after timestamptz,user_agent text,ip inet);`);
   await db.exec(read("schema.sql"));
   for (const [k, id] of Object.entries(ID)) await db.query("insert into auth.users values ($1,$2,$3,'{}')", [id, `${k}@example.test`, JSON.stringify({ name: { owner: "김원장", manager: "박실장", teacher: "이선생" }[k] })]);
   await db.query("select public.set_acadesk_user_roles($1,$2)", [ID.owner, ["owner"]]);
@@ -19,6 +19,11 @@ async function main() {
   await db.query("select public.set_acadesk_user_roles($1,$2)", [ID.teacher, ["teacher"]]);
   // 가입 승인 대기(권한 없음) 화면 점검용 더미 계정
   await db.query("insert into auth.users values ($1,$2,$3,'{}')", ["44444444-4444-4444-8444-444444444444", "pending@example.test", JSON.stringify({ name: "대기자" })]);
+  // 로그인된 기기 목록 점검용 세션(모든 계정에 Windows·iPhone 두 대)
+  await db.exec(`insert into auth.sessions(user_id,created_at,refreshed_at,user_agent,ip)
+    select id, now() - interval '5 days', now() - interval '2 hours', 'Mozilla/5.0 (Windows NT 10.0; Win64) Chrome/120.0 Safari/537.36', '203.0.113.7' from auth.users;
+    insert into auth.sessions(user_id,created_at,refreshed_at,user_agent,ip)
+    select id, now() - interval '9 days', now() - interval '2 days', 'Mozilla/5.0 (iPhone; CPU iPhone OS 17) Version/17.0 Safari/604.1', '198.51.100.20' from auth.users;`);
   await db.exec(read("seed.sql"));
   await db.exec(`update public.teachers set profile_id='${ID.teacher}' where name='선생B';
     update public.teachers set profile_id='${ID.manager}' where name='실장';

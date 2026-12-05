@@ -323,6 +323,29 @@ do $$ begin
   end if;
 end $$;
 
+-- ── v9: 로그인된 기기 목록 ──
+-- Supabase Auth는 로그인 세션(기기)을 auth.sessions에 두지만 브라우저 SDK로는 목록을 볼 수 없습니다.
+-- 서버(service_role)만 이 두 함수로 본인 계정의 세션을 읽고, 다른 기기의 세션을 끊습니다.
+create or replace function public.list_acadesk_sessions(p_user_id uuid)
+returns table(id uuid, user_agent text, ip text, created_at timestamptz, refreshed_at timestamptz)
+language plpgsql security definer set search_path = public, auth as $$
+begin
+  return query
+    -- refreshed_at은 Auth 쪽에서 시간대 없는 UTC 값이라 timestamptz로 바꿔 돌려줍니다.
+    select s.id, s.user_agent::text, host(s.ip)::text, s.created_at, s.refreshed_at at time zone 'UTC'
+    from auth.sessions s
+    where s.user_id = p_user_id and (s.not_after is null or s.not_after > now())
+    order by coalesce(s.refreshed_at at time zone 'UTC', s.created_at) desc;
+end $$;
+create or replace function public.revoke_acadesk_session(p_user_id uuid, p_session_id uuid)
+returns table(id uuid)
+language plpgsql security definer set search_path = public, auth as $$
+begin
+  return query delete from auth.sessions s where s.id = p_session_id and s.user_id = p_user_id returning s.id;
+end $$;
+revoke all on function public.list_acadesk_sessions(uuid), public.revoke_acadesk_session(uuid,uuid) from public, anon, authenticated;
+grant execute on function public.list_acadesk_sessions(uuid), public.revoke_acadesk_session(uuid,uuid) to service_role;
+
 -- ── 월별 학생 명단 스냅샷(교육청 점검 대비) ──
 -- 학생 정보가 바뀔 때마다 저장하지 않고, 달마다 그 시점의 재원생 전체를 한 번 저장합니다.
 -- 이번 달 스냅샷은 다시 저장(덮어쓰기)할 수 있지만, 지난달 이전 스냅샷은 수정·삭제할 수 없습니다.

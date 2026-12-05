@@ -256,6 +256,14 @@ export interface Database {
         Args: { p_year: number };
         Returns: { promoted: number; graduated: number }[];
       };
+      list_acadesk_sessions: {
+        Args: { p_user_id: string };
+        Returns: { id: string; user_agent: string | null; ip: string | null; created_at: string; refreshed_at: string | null }[];
+      };
+      revoke_acadesk_session: {
+        Args: { p_user_id: string; p_session_id: string };
+        Returns: { id: string }[];
+      };
       deactivate_acadesk_account: {
         Args: { p_user_id: string };
         Returns: undefined;

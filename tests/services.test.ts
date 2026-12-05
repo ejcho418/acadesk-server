@@ -10,6 +10,7 @@ import * as classes from "../src/services/classes.service";
 import * as students from "../src/services/students.service";
 import * as teachers from "../src/services/teachers.service";
 import * as users from "../src/services/users.service";
+import * as sessions from "../src/services/sessions.service";
 import * as exams from "../src/services/exams.service";
 import * as snapshots from "../src/services/snapshots.service";
 import * as books from "../src/services/books.service";
@@ -807,5 +808,36 @@ describe("배부(일반 교재·내신 명단)", () => {
     await handouts.removeClassBook(actor(["manager"]), "2", "21");
     expect(has("handouts", "eq", "context", "regular")).toBe(true);
     expect(ops("handouts").some(([n]) => n === "delete")).toBe(true);
+  });
+});
+
+describe("로그인된 기기(세션)", () => {
+  const jwt = (claims: object) => `h.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.s`;
+  test("Bearer 토큰의 session_id를 읽고, 형식이 틀리면 null", () => {
+    expect(sessions.sessionIdOf(`Bearer ${jwt({ session_id: "11111111-1111-4111-8111-111111111111" })}`)).toBe("11111111-1111-4111-8111-111111111111");
+    expect(sessions.sessionIdOf(`Bearer ${jwt({ sub: "x" })}`)).toBeNull();
+    expect(sessions.sessionIdOf("Bearer abc")).toBeNull();
+    expect(sessions.sessionIdOf("Bearer a.!!!.c")).toBeNull();
+    expect(sessions.sessionIdOf(undefined)).toBeNull();
+  });
+  test("목록은 기기 정보를 풀어 주고 지금 기기를 표시한다", async () => {
+    const row = { id: "11111111-1111-4111-8111-111111111111", user_agent: "UA", ip: "1.2.3.4", created_at: "2026-12-01T00:00:00Z", refreshed_at: null };
+    client.rpc.mockResolvedValueOnce({ data: [row, { ...row, id: "22222222-2222-4222-8222-222222222222", user_agent: null, ip: null, refreshed_at: "2026-12-05T00:00:00Z" }], error: null });
+    const list = await sessions.listSessions("u1", "11111111-1111-4111-8111-111111111111");
+    expect(client.rpc).toHaveBeenCalledWith("list_acadesk_sessions", { p_user_id: "u1" });
+    expect(list).toEqual([
+      { id: row.id, userAgent: "UA", ip: "1.2.3.4", createdAt: row.created_at, lastActiveAt: row.created_at, current: true },
+      { id: "22222222-2222-4222-8222-222222222222", userAgent: "", ip: "", createdAt: row.created_at, lastActiveAt: "2026-12-05T00:00:00Z", current: false },
+    ]);
+  });
+  test("끊기: 지금 기기·잘못된 ID는 400, 없으면 404, 있으면 성공", async () => {
+    const id = "22222222-2222-4222-8222-222222222222";
+    await expect(sessions.revokeSession("u1", id, id)).rejects.toMatchObject({ statusCode: 400 });
+    await expect(sessions.revokeSession("u1", "x", null)).rejects.toMatchObject({ statusCode: 400 });
+    client.rpc.mockResolvedValueOnce({ data: [], error: null });
+    await expect(sessions.revokeSession("u1", id, null)).rejects.toMatchObject({ statusCode: 404 });
+    client.rpc.mockResolvedValueOnce({ data: [{ id }], error: null });
+    await expect(sessions.revokeSession("u1", id, null)).resolves.toBeUndefined();
+    expect(client.rpc).toHaveBeenLastCalledWith("revoke_acadesk_session", { p_user_id: "u1", p_session_id: id });
   });
 });
