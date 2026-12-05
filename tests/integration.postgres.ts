@@ -343,22 +343,29 @@ test("진도 입력: 요일에 맞는 반·학생만 나오고(요일 한정·ta
   const sessions = async (who: ReturnType<typeof api>, date: string, scope = "all") => (await who.get(`/api/progress?date=${date}&scope=${scope}`)).body.data.sessions as { classId: number; first: string; saved: boolean; savedAt: string | null; students: { id: number; name: string; record: { att: string; book: string; range: string }; prev: { book: string; range: string } | null }[] }[];
   const g = (await grid()).groups.find((x) => x.days === "금/토")!;
   const [A, B] = g.columns.map((c) => c.classId) as [number, number];
+  // 3:30 줄에 학생을 한 명 더 앉혀 두 명 이상 있는 수업도 확인한다
+  const c330 = (await db.query("select c.id from public.tt_cells c join public.tt_rows r on r.id=c.row_id where r.days='금/토' and r.label='3:30' and c.class_id=$1", [A])).rows[0] as { id: number };
+  await db.exec(`insert into public.enrollments(student_id,class_id,cell_id,tag) values (3,${A},${c330.id},'') on conflict do nothing`);
   const all = await sessions(manager, fri);
-  const sa = all.find((s) => s.classId === A)!, sb = all.find((s) => s.classId === B)!;
-  assert.ok(sa && sb);
-  assert.ok(sa.students.some((s) => s.id === 1) && sa.students.some((s) => s.id === 2)); // 합친 칸 학생은 두 반 모두
-  assert.ok(sb.students.some((s) => s.id === 2));
+  const inClass = (list: typeof all, cls: number, id: number) => list.some((s) => s.classId === cls && s.students.some((x) => x.id === id));
+  // 한 반이어도 시간 줄(3:30·5:00)마다 수업이 따로 나온다
+  const sa = all.find((s) => s.classId === A && s.first === "3:30")!, sa5 = all.find((s) => s.classId === A && s.first === "5:00")!, sb = all.find((s) => s.classId === B && s.students.some((x) => x.id === 2))!;
+  assert.ok(sa && sa5 && sb);
+  assert.deepEqual(all.filter((s) => s.classId === A).map((s) => s.first), ["3:30", "5:00"]); // 이른 시간부터
+  assert.deepEqual(sa.students.map((s) => s.id).sort(), [1, 3]);
+  assert.deepEqual(sa5.students.map((s) => s.id), [2]); // 5:00 학생이 3:30 수업에 섞이지 않는다
+  assert.equal(sb.first, "5:00"); // 합친 칸 학생은 두 반 모두
   assert.equal(sa.saved, false);
   assert.equal((await sessions(manager, "2026-12-03")).some((s) => s.classId === A), false); // 목요일엔 금/토 반이 없다
   assert.equal((await sessions(manager, fri, "mine")).length, 0); // 담당 교사로 연결되지 않은 실장은 '내 반'이 없다
   // 요일 한정·ta·퇴원
   await db.exec(`update public.enrollments set tag='토만' where student_id=1 and class_id=${A}; update public.enrollments set tag='ta' where student_id=2 and class_id=${B}`);
-  assert.equal((await sessions(manager, fri)).find((s) => s.classId === A)!.students.some((s) => s.id === 1), false);
-  assert.equal((await sessions(manager, sat)).find((s) => s.classId === A)!.students.some((s) => s.id === 1), true);
-  assert.equal((await sessions(manager, fri)).find((s) => s.classId === B)?.students.some((s) => s.id === 2) ?? false, false);
+  assert.equal(inClass(await sessions(manager, fri), A, 1), false);
+  assert.equal(inClass(await sessions(manager, sat), A, 1), true);
+  assert.equal(inClass(await sessions(manager, fri), B, 2), false);
   await db.exec(`update public.enrollments set tag='' where class_id in (${A},${B})`);
   // 선생: 맡은 반만, 저장도 맡은 반만
-  assert.deepEqual((await sessions(teacher, fri)).map((s) => s.classId), [A]);
+  assert.deepEqual([...new Set((await sessions(teacher, fri)).map((s) => s.classId))], [A]);
   const sid = sa.students[0]!.id;
   const body = (extra: object = {}) => ({ classId: A, date: fri, students: sa.students.map((s, i) => ({ studentId: s.id, att: i === 0 ? "결석" : "출석", book: i === 0 ? "" : "내신콘서트", range: i === 0 ? "" : "5과", hw: "", memo: "", ...extra })) });
   assert.equal((await teacher.put("/api/progress", { ...body(), classId: B })).status, 404);
@@ -388,9 +395,18 @@ test("진도 입력: 요일에 맞는 반·학생만 나오고(요일 한정·ta
   assert.equal((await manager.get(`/api/students/${after.students[1]!.id}/progress?limit=0`)).status, 400);
   assert.equal((await teacher2.get(`/api/students/${after.students[1]!.id}/progress`)).status, 404); // 담당이 아닌 선생
   assert.equal((await manager.get("/api/students/99999/progress")).status, 404);
-  // 전체 교체: 빈 목록으로 저장하면 그날 기록이 지워진다
+  // 저장은 요청에 든 학생의 기록만 바꾼다: 5:00 수업을 저장해도 3:30 기록은 그대로, 3:30을 다시 저장해도 5:00 기록은 그대로
+  assert.equal((await sessions(teacher, fri)).find((s) => s.first === "5:00")!.saved, false);
+  const five = { classId: A, date: fri, students: [{ studentId: 2, att: "출석", book: "5시책", range: "", hw: "", memo: "" }] };
+  assert.equal((await teacher.put("/api/progress", five)).status, 200);
+  assert.equal((await teacher.put("/api/progress", body())).status, 200);
+  const now = await sessions(teacher, fri);
+  assert.deepEqual(now.map((s) => [s.first, s.saved]), [["3:30", true], ["5:00", true]]);
+  assert.equal(now.find((s) => s.first === "5:00")!.students[0]!.record.book, "5시책");
+  assert.equal(now.find((s) => s.first === "3:30")!.students[1]!.record.book, "내신콘서트");
+  // 빈 목록으로 저장해도 다른 기록은 지워지지 않는다
   assert.equal((await teacher.put("/api/progress", { classId: A, date: fri, students: [] })).status, 200);
-  assert.equal((await sessions(teacher, fri))[0]!.saved, false);
+  assert.deepEqual((await sessions(teacher, fri)).map((s) => s.saved), [true, true]);
 });
 
 test("수납: 설정·교육비 계산(할인·학년표)·수납 체크·청구서 수정(직접 금액·기타 청구)·교재비·문구·선생 차단", async () => {

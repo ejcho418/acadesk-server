@@ -57,8 +57,9 @@ export async function listSessions(actor: AppUser, query: { date?: unknown; scop
     if (h.lesson_on >= date || !hasContent(h) || prevOf.has(h.student_id)) continue;
     prevOf.set(h.student_id, { date: h.lesson_on, book: h.book, range: h.range_text });
   }
+  // 한 반(세로 칸)에도 시간 줄(3:30·5:00·7:00)마다 다른 학생이 앉으므로, 수업은 '반 × 시간 줄'마다 하나씩 나눕니다.
   return picked
-    .map((c) => {
+    .flatMap((c) => {
       const mine = seats
         .filter((e) => e.class_id === c.id && person.has(e.student_id))
         .filter((e) => e.tag !== "ta" && !(/만$/.test(e.tag) && e.tag[0] !== wd))
@@ -67,38 +68,46 @@ export async function listSessions(actor: AppUser, query: { date?: unknown; scop
         .sort((a, b) => (a.row?.position ?? 0) - (b.row?.position ?? 0) || (a.row?.id ?? 0) - (b.row?.id ?? 0));
       const seen = new Set<number>();
       const list = mine.filter(({ e }) => (seen.has(e.student_id) ? false : (seen.add(e.student_id), true)));
-      const first = (() => {
-        const f = list[0];
-        if (!f) return "";
-        return /^\d{1,2}:\d{2}$/.test(f.e.tag) ? f.e.tag : f.row?.label ?? "";
-      })();
       const records = saved.filter((r) => r.class_id === c.id);
-      const savedAt = records.map((r) => r.saved_at).sort().at(-1) ?? null;
-      return {
-        classId: c.id,
-        days: c.days,
-        room: c.room,
-        teachers: c.teachers,
-        mine: c.mine,
-        first,
-        saved: records.length > 0,
-        savedAt,
-        students: list.map(({ e }) => {
-          const s = person.get(e.student_id)!;
-          const rec = records.find((r) => r.student_id === e.student_id);
-          return {
-            id: s.id, name: s.name, school: s.school, grade: s.grade, level: s.level,
-            record: rec ? recordOf(rec) : { att: "", book: "", range: "", hw: "", memo: "" },
-            prev: prevOf.get(e.student_id) ?? null,
-          };
-        }),
-      };
+      const slots = new Map<number, { label: string; pos: number; items: typeof list }>();
+      for (const it of list) {
+        const key = it.row?.id ?? 0;
+        if (!slots.has(key)) slots.set(key, { label: it.row?.label ?? "", pos: it.row?.position ?? 0, items: [] });
+        slots.get(key)!.items.push(it);
+      }
+      return [...slots.entries()].map(([rowId, slot]) => {
+        const mine = records.filter((r) => slot.items.some(({ e }) => e.student_id === r.student_id));
+        const savedAt = mine.map((r) => r.saved_at).sort().at(-1) ?? null;
+        return {
+          classId: c.id,
+          rowId,
+          pos: slot.pos,
+          days: c.days,
+          room: c.room,
+          teachers: c.teachers,
+          mine: c.mine,
+          first: slot.label,
+          saved: mine.length > 0,
+          savedAt,
+          students: slot.items.map(({ e }) => {
+            const s = person.get(e.student_id)!;
+            const rec = records.find((r) => r.student_id === e.student_id);
+            return {
+              id: s.id, name: s.name, school: s.school, grade: s.grade, level: s.level,
+              record: rec ? recordOf(rec) : { att: "", book: "", range: "", hw: "", memo: "" },
+              prev: prevOf.get(e.student_id) ?? null,
+            };
+          }),
+        };
+      });
     })
     .filter((c) => c.students.length)
-    .sort((a, b) => dayRank(a.days) - dayRank(b.days));
+    // 같은 요일 묶음 안에서는 이른 시간 줄부터, 같은 시간이면 시간표의 왼쪽 반부터 보여 줍니다.
+    .sort((a, b) => dayRank(a.days) - dayRank(b.days) || a.pos - b.pos)
+    .map(({ pos: _pos, ...rest }) => rest);
 }
 
-// 한 수업(반 + 날짜)의 학생별 기록을 통째로 저장합니다. 같은 요청을 다시 보내도 결과가 같습니다.
+// 한 수업(반 + 시간 줄 + 날짜)의 학생별 기록을 저장합니다. 요청에 들어 있는 학생의 그날 기록만 바꾸므로, 같은 반의 다른 시간 줄 기록은 그대로 남습니다. 같은 요청을 다시 보내도 결과가 같습니다.
 export async function saveSession(actor: AppUser, value: unknown) {
   const input = objectBody(value);
   const classId = typeof input.classId === "number" && Number.isSafeInteger(input.classId) && input.classId > 0
@@ -132,8 +141,10 @@ export async function saveSession(actor: AppUser, value: unknown) {
     const known = must(await db.from("students").select("id").in("id", rows.map((r) => r.student_id))) ?? [];
     if (known.length !== rows.length) throw new HttpError(400, "없는 학생이 들어 있어요.");
   }
-  const cleared = await db.from("progress_records").delete().eq("class_id", classId).eq("lesson_on", date);
-  if (cleared.error) throwDatabaseError(cleared.error);
+  if (rows.length) {
+    const cleared = await db.from("progress_records").delete().eq("class_id", classId).eq("lesson_on", date).in("student_id", rows.map((r) => r.student_id));
+    if (cleared.error) throwDatabaseError(cleared.error);
+  }
   if (rows.length) {
     const made = await db.from("progress_records").insert(rows);
     if (made.error) throwDatabaseError(made.error);
