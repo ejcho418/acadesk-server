@@ -77,40 +77,61 @@ test("교재: 등록·이름 자동 생성·중복·수정·보관(삭제)과 �
   assert.equal((await manager.get("/api/books?q=%EA%B8%B0%EC%B6%9C")).body.data.books.length, 1); // "기출" 검색
 });
 
-test("반별 일반 교재와 배부 체크: 선생은 자기 반만, 전원 체크·해제, 반에서 빼면 기록 정리", async () => {
+test("일반 교재 배부(학생 개인별): 선생은 맡은 반 학생만, 이미 받은 표시는 유지, 학생 팝업·진도 빠른 선택에 반영", async () => {
   const gram = await manager.post("/api/books", { kind: "정규발행교재", name: "잘 풀리는 영문법", type: "문법" });
   const bookId = gram.body.data.book.id;
-  const added = await teacher.post("/api/classes/1/books", { bookId });
-  assert.equal(added.status, 201);
-  assert.deepEqual(added.body.data.books.map((b: { name: string }) => b.name), ["잘 풀리는 영문법"]);
-  assert.equal((await teacher.post("/api/classes/1/books", { bookId })).status, 409);
-  assert.equal((await teacher2.post("/api/classes/1/books", { bookId })).status, 404); // 다른 선생의 반
-  assert.equal((await teacher2.get("/api/classes/1/handouts")).status, 404);
-  const byName = await manager.post("/api/classes/1/books", { bookName: "처음 보는 문제집" });
+  const given = await manager.post("/api/handouts/regular", { bookId, studentIds: [1, 2, 3] });
+  assert.equal(given.status, 201);
+  assert.equal(given.body.data.count, 3);
+  assert.equal((await teacher.post("/api/handouts/regular", { bookId, studentIds: [3] })).status, 404); // 맡은 반 학생이 아님
+  assert.equal((await teacher.post("/api/handouts/regular", { bookId, studentIds: [] })).status, 400);
+  assert.equal((await teacher.post("/api/handouts/regular", { bookId: 9999, studentIds: [1] })).status, 400); // 없는 교재
+  // 이름으로 주면 목록에 없는 교재는 정규발행교재로 새로 등록된다
+  const byName = await teacher.post("/api/handouts/regular", { bookName: "처음 보는 문제집", studentIds: [1] });
   assert.equal(byName.status, 201);
-  assert.equal(byName.body.data.books.length, 2);
-  assert.equal(byName.body.data.books[1].position, 1);
-  assert.equal(byName.body.data.books[1].kind, "정규발행교재"); // 학년 힌트가 없으면 정규발행교재로 등록
+  assert.equal(byName.body.data.book.kind, "정규발행교재");
 
-  assert.equal((await teacher.put("/api/classes/1/handouts", { bookId, studentIds: [1, 2], done: true })).status, 200);
-  assert.equal((await teacher.put("/api/classes/1/handouts", { bookId, studentIds: [3], done: true })).status, 400); // 반 학생 아님
-  assert.equal((await teacher.put("/api/classes/1/handouts", { bookId: 9999, studentIds: [1], done: true })).status, 400); // 반 교재 아님
-  assert.equal((await teacher.put("/api/classes/1/handouts", { bookId, studentIds: [], done: true })).status, 400);
-  let sheet = (await teacher.get("/api/classes/1/handouts")).body.data;
-  assert.deepEqual(sheet.students.map((s: { name: string }) => s.name), ["가온", "나래"]);
-  assert.equal(sheet.checks.length, 2);
-  await teacher.put("/api/classes/1/handouts", { bookId, studentIds: [2], done: false });
-  sheet = (await teacher.get("/api/classes/1/handouts")).body.data;
-  assert.deepEqual(sheet.checks, [{ studentId: 1, bookId }]);
+  // 선생에게는 자기 반 학생만 보인다
+  const mine = (await teacher.get("/api/handouts/regular")).body.data;
+  assert.deepEqual(mine.students.map((s: { name: string }) => s.name), ["가온", "나래"]);
+  assert.deepEqual(mine.items.filter((i: { bookId: number }) => i.bookId === bookId).map((i: { studentId: number }) => i.studentId).sort(), [1, 2]);
+  assert.equal(mine.items.some((i: { studentId: number }) => i.studentId === 3), false);
+  assert.equal((await teacher2.get("/api/handouts/regular")).body.data.items.some((i: { studentId: number }) => i.studentId === 1), false);
+  const all = (await manager.get("/api/handouts/regular")).body.data;
+  assert.equal(all.items.filter((i: { bookId: number }) => i.bookId === bookId).length, 3);
 
-  // 학생 팝업용: 앉은 반의 일반 교재와 받음 표시
+  // 받음 표시: 여러 명 한 번에, 안 받은 교재는 그대로
+  assert.equal((await teacher.put("/api/handouts/regular", { bookId, studentIds: [1, 2], done: true })).status, 200);
+  assert.equal((await teacher.put("/api/handouts/regular", { bookId, studentIds: [3], done: true })).status, 404);
+  assert.equal((await teacher.put("/api/handouts/regular", { bookId, studentIds: [2], done: false })).status, 200);
+  const doneOf = async (sid: number, bid: number) => ((await manager.get("/api/handouts/regular")).body.data.items as { studentId: number; bookId: number; done: boolean }[]).find((i) => i.studentId === sid && i.bookId === bid)!.done;
+  assert.equal(await doneOf(1, bookId), true);
+  assert.equal(await doneOf(2, bookId), false);
+  assert.equal(await doneOf(3, bookId), false);
+  // 이미 받은 학생에게 같은 교재를 다시 줘도 받음 표시는 그대로
+  assert.equal((await manager.post("/api/handouts/regular", { bookId, studentIds: [1, 2] })).status, 201);
+  assert.equal(await doneOf(1, bookId), true);
+
+  // 학생 팝업: 학생 개인의 일반 교재와 받음 표시
   const mat = (await manager.get("/api/students/1/materials")).body.data;
-  assert.deepEqual(mat.regular[0].books.map((b: { name: string; done: boolean }) => [b.name, b.done]), [["잘 풀리는 영문법", true], ["처음 보는 문제집", false]]);
+  assert.deepEqual(mat.regular.map((r: { book: { name: string }; done: boolean }) => [r.book.name, r.done]), [["잘 풀리는 영문법", true], ["처음 보는 문제집", false]]);
   assert.equal((await teacher2.get("/api/students/1/materials")).status, 404);
+  // 진도 입력의 '이 반' 빠른 선택: 반 학생들이 많이 받는 교재 순
+  const quick = (await teacher.get("/api/classes/1/books")).body.data.books;
+  assert.deepEqual(quick.map((b: { name: string }) => b.name), ["잘 풀리는 영문법", "처음 보는 문제집"]);
+  assert.equal((await teacher2.get("/api/classes/1/books")).status, 404);
 
-  const left = await teacher.del(`/api/classes/1/books/${bookId}`);
-  assert.equal(left.body.data.books.length, 1);
-  assert.equal((await db.query("select 1 from public.handouts where context='regular'")).rows.length, 0);
+  // 빼기: 그 학생 것만, 맡은 반이 아니면 404
+  assert.equal((await teacher.del(`/api/handouts/regular?studentId=3&bookId=${bookId}`)).status, 404);
+  assert.equal((await teacher.del(`/api/handouts/regular?studentId=1&bookId=${bookId}`)).status, 200);
+  assert.equal((await manager.del("/api/handouts/regular?studentId=1")).status, 400);
+  assert.equal((await manager.get("/api/handouts/regular")).body.data.items.filter((i: { bookId: number }) => i.bookId === bookId).length, 2);
+  // 퇴원한 학생은 목록에도 배부 대상에도 없다
+  await db.exec("update public.students set is_active=false where id=2");
+  assert.equal((await manager.get("/api/handouts/regular")).body.data.students.some((s: { id: number }) => s.id === 2), false);
+  assert.equal((await manager.post("/api/handouts/regular", { bookId, studentIds: [2] })).status, 404);
+  await db.exec("update public.students set is_active=true where id=2");
+  await db.exec("delete from public.handouts where context='regular'");
 });
 
 test("내신 명단: 시리즈 이름으로 학년·학기에 맞는 통합본을 찾고, 학기마다 따로 쌓이며, 선생은 맡은 반 학생만", async () => {

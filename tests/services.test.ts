@@ -772,42 +772,52 @@ describe("배부(일반 교재·내신 명단)", () => {
     expect(result.rows[0]).toMatchObject({ studentId: 5, name: "김가온", level: "hi", label: "내신콘서트", category: "문법", done: true });
     await expect(handouts.listExam(actor(["manager"]), { term: "지난학기" })).rejects.toMatchObject({ statusCode: 400 });
   });
-  test("반별 교재 체크: 그 반 교재·그 반 학생만 허용하고 학기 없이 저장한다", async () => {
-    responses.classes = [{ data: { id: 2 }, error: null }];
-    responses.class_books = [{ data: { book_id: 21 }, error: null }];
-    responses.enrollments = [{ data: [{ student_id: 5 }, { student_id: 6 }], error: null }];
-    await handouts.setClassHandout(actor(["manager"]), "2", { bookId: 21, studentIds: [5, 6], done: true });
-    const upsert = ops("handouts").find(([n]) => n === "upsert")!;
-    expect((upsert[1][0] as { term_key: string; context: string; done: boolean }[]).map((r) => [r.context, r.term_key, r.done])).toEqual([["regular", "", true], ["regular", "", true]]);
-    expect(upsert[1][1]).toEqual({ onConflict: "student_id,book_id,context,term_key" });
-    calls = [];
-    responses.classes = [{ data: { id: 2 }, error: null }];
-    responses.class_books = [{ data: null, error: null }];
-    await expect(handouts.setClassHandout(actor(["manager"]), "2", { bookId: 22, studentIds: [5], done: true })).rejects.toMatchObject({ statusCode: 400 });
-    responses.classes = [{ data: { id: 2 }, error: null }];
-    responses.class_books = [{ data: { book_id: 21 }, error: null }];
-    responses.enrollments = [{ data: [{ student_id: 5 }], error: null }];
-    await expect(handouts.setClassHandout(actor(["manager"]), "2", { bookId: 21, studentIds: [5, 99], done: true })).rejects.toMatchObject({ statusCode: 400 });
-    await expect(handouts.setClassHandout(actor(["manager"]), "2", { bookId: 21, studentIds: [], done: true })).rejects.toMatchObject({ statusCode: 400 });
-  });
-  test("반에 교재 추가: 중복이면 409, 순서(position)는 현재 개수", async () => {
-    responses.classes = [{ data: { id: 2 }, error: null }, { data: { id: 2 }, error: null }];
-    responses.books = [{ data: series, error: null }, { data: [series], error: null }];
-    responses.class_books = [{ data: [{ book_id: 5 }], error: null }, { data: null, error: null }, { data: [{ book_id: 5, position: 0 }, { book_id: 21, position: 1 }], error: null }];
-    await handouts.addClassBook(actor(["manager"]), "2", { bookId: 21 });
-    expect(has("class_books", "insert", { class_id: 2, book_id: 21, position: 1 })).toBe(true);
-    responses.classes = [{ data: { id: 2 }, error: null }];
+  test("일반 교재 배부: 고른 학생에게 교재를 주되, 이미 받은 표시는 덮어쓰지 않는다", async () => {
+    responses.students = [{ data: [{ id: 5 }, { id: 6 }], error: null }];
     responses.books = [{ data: series, error: null }];
-    responses.class_books = [{ data: [{ book_id: 21 }], error: null }];
-    await expect(handouts.addClassBook(actor(["manager"]), "2", { bookId: 21 })).rejects.toMatchObject({ statusCode: 409 });
+    const r = await handouts.assignRegular(actor(["manager"]), { bookId: 21, studentIds: [5, 6] });
+    expect(r.count).toBe(2);
+    const upsert = ops("handouts").find(([n]) => n === "upsert")!;
+    expect((upsert[1][0] as { student_id: number; context: string; term_key: string; done: boolean }[]).map((x) => [x.student_id, x.context, x.term_key, x.done])).toEqual([[5, "regular", "", false], [6, "regular", "", false]]);
+    expect(upsert[1][1]).toEqual({ onConflict: "student_id,book_id,context,term_key", ignoreDuplicates: true });
+    // 없는 학생·퇴원생이 섞여 있으면 404, 빈 목록은 400
+    responses.students = [{ data: [{ id: 5 }], error: null }];
+    await expect(handouts.assignRegular(actor(["manager"]), { bookId: 21, studentIds: [5, 99] })).rejects.toMatchObject({ statusCode: 404 });
+    await expect(handouts.assignRegular(actor(["manager"]), { bookId: 21, studentIds: [] })).rejects.toMatchObject({ statusCode: 400 });
   });
-  test("반에서 교재를 빼면 다른 반이 안 쓰는 교재의 일반 배부 기록만 지운다", async () => {
-    responses.classes = [{ data: { id: 2 }, error: null }];
-    responses.class_books = [{ data: null, error: null }, { data: [], error: null }, { data: [], error: null }];
-    responses.enrollments = [{ data: [{ student_id: 5 }], error: null }];
-    await handouts.removeClassBook(actor(["manager"]), "2", "21");
+  test("일반 교재 받음 표시: 일반(regular) 배부만 바꾸고 done_at을 함께 기록한다", async () => {
+    responses.students = [{ data: [{ id: 5 }, { id: 6 }], error: null }];
+    await handouts.setRegularDone(actor(["manager"]), { bookId: 21, studentIds: [5, 6], done: true });
+    const patch = ops("handouts").find(([n]) => n === "update")![1][0] as { done: boolean; done_at: string | null };
+    expect(patch.done).toBe(true);
+    expect(patch.done_at).toBeTruthy();
     expect(has("handouts", "eq", "context", "regular")).toBe(true);
+    expect(has("handouts", "eq", "book_id", 21)).toBe(true);
+    expect(has("handouts", "in", "student_id", [5, 6])).toBe(true);
+    calls = [];
+    responses.students = [{ data: [{ id: 5 }], error: null }];
+    await handouts.setRegularDone(actor(["manager"]), { bookId: 21, studentIds: [5], done: false });
+    expect((ops("handouts").find(([n]) => n === "update")![1][0] as { done_at: string | null }).done_at).toBeNull();
+    await expect(handouts.setRegularDone(actor(["manager"]), { bookId: 21, studentIds: [5], done: "예" })).rejects.toMatchObject({ statusCode: 400 });
+    await expect(handouts.setRegularDone(actor(["manager"]), { studentIds: [5], done: true })).rejects.toMatchObject({ statusCode: 400 });
+  });
+  test("일반 교재 배부 목록: 재원생과 학생별 교재·받음 표시, 교재 정보는 한 번만", async () => {
+    responses.students = [{ data: [{ id: 5, name: "김가온", school: "가온초", grade: "초3", level: "mid" }], error: null }];
+    responses.handouts = [{ data: [{ student_id: 5, book_id: 21, done: true }, { student_id: 5, book_id: 22, done: false }], error: null }];
+    responses.books = [{ data: [series, { ...series, id: 22, name: "다른 책", series: "" }], error: null }];
+    const r = await handouts.listRegular(actor(["manager"]));
+    expect(r.students.map((x) => x.id)).toEqual([5]);
+    expect(r.items).toEqual([{ studentId: 5, bookId: 21, done: true }, { studentId: 5, bookId: 22, done: false }]);
+    expect(r.books.map((b) => b.id)).toEqual([21, 22]);
+    expect(has("students", "eq", "is_active", true)).toBe(true);
+  });
+  test("일반 교재 빼기: 그 학생·그 교재의 일반 배부만 지운다", async () => {
+    responses.students = [{ data: studentRow, error: null }];
+    await handouts.removeRegular(actor(["manager"]), { studentId: "5", bookId: "21" });
     expect(ops("handouts").some(([n]) => n === "delete")).toBe(true);
+    expect(has("handouts", "eq", "context", "regular")).toBe(true);
+    expect(has("handouts", "eq", "student_id", 5)).toBe(true);
+    await expect(handouts.removeRegular(actor(["manager"]), { studentId: "5" })).rejects.toMatchObject({ statusCode: 400 });
   });
 });
 

@@ -19,21 +19,24 @@ export const remove = asyncHandler(async (req, res) => {
   res.json({ success: true });
 });
 
-// 반별 일반 교재와 배부 체크
+// 이 반 학생들이 받는 일반 교재(진도 입력의 빠른 선택용)
 export const classBooks = asyncHandler(async (req, res) => {
   res.json({ success: true, data: { books: await handouts.listClassBooks(req.auth!, req.params.id) } });
 });
-export const addClassBook = asyncHandler(async (req, res) => {
-  res.status(201).json({ success: true, data: { books: await handouts.addClassBook(req.auth!, req.params.id, req.body) } });
+
+// 일반 교재 배부(학생 개인별)
+export const regular = asyncHandler(async (req, res) => {
+  res.json({ success: true, data: await handouts.listRegular(req.auth!) });
 });
-export const removeClassBook = asyncHandler(async (req, res) => {
-  res.json({ success: true, data: { books: await handouts.removeClassBook(req.auth!, req.params.id, req.params.bookId) } });
+export const addRegular = asyncHandler(async (req, res) => {
+  res.status(201).json({ success: true, data: await handouts.assignRegular(req.auth!, req.body) });
 });
-export const classHandouts = asyncHandler(async (req, res) => {
-  res.json({ success: true, data: await handouts.classHandouts(req.auth!, req.params.id) });
+export const setRegularDone = asyncHandler(async (req, res) => {
+  await handouts.setRegularDone(req.auth!, req.body);
+  res.json({ success: true });
 });
-export const setClassHandout = asyncHandler(async (req, res) => {
-  await handouts.setClassHandout(req.auth!, req.params.id, req.body);
+export const removeRegular = asyncHandler(async (req, res) => {
+  await handouts.removeRegular(req.auth!, req.query);
   res.json({ success: true });
 });
 

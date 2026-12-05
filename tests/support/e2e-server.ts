@@ -40,6 +40,8 @@ async function main() {
       join (values ('내신콘서트 중1 2학기 통합본','문법'),('특급기출','기출·예상')) v(bn,cat) on true
       join public.books b on b.name=v.bn where s.school='별빛중' and s.grade='중1';
     insert into public.handouts(student_id,book_id,context,term_key,category,done)
+    select s.id,b.id,'regular','','',(s.id % 2 = 0) from public.students s join public.books b on b.name='특급기출' where s.is_active;
+    insert into public.handouts(student_id,book_id,context,term_key,category,done)
     select s.id,b.id,'exam','2026-2-중간','문법',true from public.students s join public.books b on b.name='내신콘서트 중1 2학기 통합본' where s.school='별빛중' and s.grade='중1';`);
   const tokens = Object.fromEntries(Object.entries(ID).map(([k, id]) => [k, { id, email: `${k}@example.test` }]));
   const sbPath = require.resolve("../../src/config/supabase");

@@ -115,130 +115,120 @@ async function resolveBook(
   return created.data!;
 }
 
-// ── 반별 일반 교재 ──
-export async function listClassBooks(actor: AppUser, rawClassId: string) {
-  const classId = numericId(rawClassId);
-  await assertClassVisible(actor, classId);
-  return classBooks(classId);
+// ── 일반 교재 배부(학생 개인별) ──
+// 일반 기간에는 정규발행교재를 중심으로, 학생마다 받을 교재를 정하고 받았는지 체크합니다. handouts의 행이 있으면 "배부 대상",
+// done이 true면 "받음"입니다. 선생은 맡은 반 학생만 보고 고칠 수 있고, 재원 중인 학생만 다룹니다.
+async function activeVisible(actor: AppUser, studentIds: number[]) {
+  const visible = await visibleStudentIds(actor);
+  if (visible !== null && studentIds.some((id) => !visible.includes(id)))
+    throw new HttpError(404, "학생을 찾을 수 없습니다.");
+  const found = await getSupabase().from("students").select("id").eq("is_active", true).in("id", studentIds);
+  if (found.error) throwDatabaseError(found.error);
+  if ((found.data ?? []).length !== studentIds.length) throw new HttpError(404, "학생을 찾을 수 없습니다.");
 }
-async function classBooks(classId: number) {
-  const db = getSupabase();
-  const links = await db.from("class_books").select("book_id,position").eq("class_id", classId).order("position");
-  if (links.error) throwDatabaseError(links.error);
-  const ids = (links.data ?? []).map((l) => l.book_id);
-  if (!ids.length) return [];
-  const books = await db.from("books").select("id,name,series,type,kind,source,publisher").in("id", ids);
-  if (books.error) throwDatabaseError(books.error);
-  const byId = new Map((books.data ?? []).map((b) => [b.id, b]));
-  return (links.data ?? []).flatMap((l, index) => {
-    const book = byId.get(l.book_id);
-    return book ? [{ ...bookBrief(book), position: index }] : [];
-  });
+function studentIdsOf(input: Record<string, unknown>) {
+  const ids = idList(input.studentIds, "studentIds", 300);
+  if (!ids.length) throw new HttpError(400, "학생을 한 명 이상 고르세요.");
+  return ids;
 }
-
-export async function addClassBook(actor: AppUser, rawClassId: string, value: unknown) {
-  const classId = numericId(rawClassId);
-  await assertClassVisible(actor, classId);
-  const input = objectBody(value);
-  const book = await resolveBook(input, { memo: "반 교재에서 추가" });
-  const db = getSupabase();
-  const current = await db.from("class_books").select("book_id").eq("class_id", classId);
-  if (current.error) throwDatabaseError(current.error);
-  if ((current.data ?? []).some((l) => l.book_id === book.id))
-    throw new HttpError(409, "이미 이 반에 있는 교재입니다.");
-  const added = await db
-    .from("class_books")
-    .insert({ class_id: classId, book_id: book.id, position: (current.data ?? []).length });
-  if (added.error) throwDatabaseError(added.error);
-  return classBooks(classId);
+function bookIdOf(input: Record<string, unknown>) {
+  return typeof input.bookId === "number" && Number.isSafeInteger(input.bookId) && input.bookId > 0
+    ? input.bookId
+    : (() => { throw new HttpError(400, "'bookId'가 올바르지 않습니다."); })();
 }
 
-export async function removeClassBook(actor: AppUser, rawClassId: string, rawBookId: string) {
-  const classId = numericId(rawClassId);
-  const bookId = numericId(rawBookId);
-  await assertClassVisible(actor, classId);
+// 보이는 재원생 전체 + 학생별로 받을 일반 교재와 받음 표시
+export async function listRegular(actor: AppUser) {
   const db = getSupabase();
-  const removed = await db.from("class_books").delete().eq("class_id", classId).eq("book_id", bookId);
-  if (removed.error) throwDatabaseError(removed.error);
-  // 이 반에서 뺀 교재의 일반 배부 기록은 이 반 학생들 것만 지웁니다(다른 반에서 같은 교재를 쓸 수 있습니다).
-  const members = await db.from("enrollments").select("student_id").eq("class_id", classId);
-  if (members.error) throwDatabaseError(members.error);
-  const memberIds = (members.data ?? []).map((m) => m.student_id);
-  const others = await db.from("class_books").select("class_id").eq("book_id", bookId);
-  if (others.error) throwDatabaseError(others.error);
-  if (memberIds.length && !(others.data ?? []).length) {
-    const cleared = await db
-      .from("handouts")
-      .delete()
-      .eq("book_id", bookId)
-      .eq("context", "regular")
-      .in("student_id", memberIds);
-    if (cleared.error) throwDatabaseError(cleared.error);
-  }
-  return classBooks(classId);
-}
-
-// 이 반에서 나눠 주는 교재 × 학생별 받음 표시
-export async function classHandouts(actor: AppUser, rawClassId: string) {
-  const classId = numericId(rawClassId);
-  await assertClassVisible(actor, classId);
-  const db = getSupabase();
-  const books = await classBooks(classId);
-  const members = await db.from("enrollments").select("student_id").eq("class_id", classId);
-  if (members.error) throwDatabaseError(members.error);
-  const memberIds = (members.data ?? []).map((m) => m.student_id);
-  if (!memberIds.length) return { books, students: [], checks: [] };
-  const students = await db.from("students").select("id,name,school,grade,level").in("id", memberIds).eq("is_active", true).order("name");
+  const visible = await visibleStudentIds(actor);
+  if (visible !== null && !visible.length) return { students: [], books: [], items: [] };
+  let query = db.from("students").select("id,name,school,grade,level").eq("is_active", true).order("name");
+  if (visible !== null) query = query.in("id", visible);
+  const students = await query;
   if (students.error) throwDatabaseError(students.error);
-  const checks = books.length
-    ? await db
-        .from("handouts")
-        .select("student_id,book_id,done")
-        .eq("context", "regular")
-        .in("book_id", books.map((b) => b.id))
-        .in("student_id", memberIds)
+  const ids = (students.data ?? []).map((s) => s.id);
+  if (!ids.length) return { students: [], books: [], items: [] };
+  const rows = await db.from("handouts").select("student_id,book_id,done").eq("context", "regular").in("student_id", ids);
+  if (rows.error) throwDatabaseError(rows.error);
+  const bookIds = [...new Set((rows.data ?? []).map((r) => r.book_id))];
+  const books = bookIds.length
+    ? await db.from("books").select("id,name,series,type,kind,source,publisher").in("id", bookIds)
     : { data: [], error: null };
-  if (checks.error) throwDatabaseError(checks.error);
+  if (books.error) throwDatabaseError(books.error);
   return {
-    books,
     students: students.data ?? [],
-    checks: (checks.data ?? []).filter((c) => c.done).map((c) => ({ studentId: c.student_id, bookId: c.book_id })),
+    books: (books.data ?? []).map(bookBrief),
+    items: (rows.data ?? []).map((r) => ({ studentId: r.student_id, bookId: r.book_id, done: r.done })),
   };
 }
 
-// 한 학생(또는 전원)의 받음 표시를 바꿉니다. studentIds는 그 반 학생이어야 하고, 교재는 그 반 교재여야 합니다.
-export async function setClassHandout(actor: AppUser, rawClassId: string, value: unknown) {
-  const classId = numericId(rawClassId);
-  await assertClassVisible(actor, classId);
+// 고른 학생들에게 교재를 줍니다(이미 받을 교재면 받음 표시는 그대로 둡니다).
+export async function assignRegular(actor: AppUser, value: unknown) {
   const input = objectBody(value);
-  const bookId = typeof input.bookId === "number" && Number.isSafeInteger(input.bookId) && input.bookId > 0
-    ? input.bookId
-    : (() => { throw new HttpError(400, "'bookId'가 올바르지 않습니다."); })();
-  const studentIds = idList(input.studentIds, "studentIds", 200);
-  if (!studentIds.length) throw new HttpError(400, "학생을 한 명 이상 고르세요.");
-  const done = booleanField(input.done, "done");
-  const db = getSupabase();
-  const link = await db.from("class_books").select("book_id").eq("class_id", classId).eq("book_id", bookId).maybeSingle();
-  if (link.error) throwDatabaseError(link.error);
-  if (!link.data) throw new HttpError(400, "이 반에서 나눠 주는 교재가 아닙니다.");
-  const members = await db.from("enrollments").select("student_id").eq("class_id", classId).in("student_id", studentIds);
-  if (members.error) throwDatabaseError(members.error);
-  if ((members.data ?? []).length !== studentIds.length)
-    throw new HttpError(400, "이 반 학생이 아닌 사람이 있습니다.");
-  const stamp = done ? new Date().toISOString() : null;
-  const saved = await db.from("handouts").upsert(
-    studentIds.map((student_id) => ({
-      student_id,
-      book_id: bookId,
-      context: "regular" as const,
-      term_key: "",
-      category: "",
-      done,
-      done_at: stamp,
-    })),
-    { onConflict: "student_id,book_id,context,term_key" },
+  const studentIds = studentIdsOf(input);
+  await activeVisible(actor, studentIds);
+  const book = await resolveBook(input, { memo: "일반 배부에서 추가" });
+  const saved = await getSupabase().from("handouts").upsert(
+    studentIds.map((student_id) => ({ student_id, book_id: book.id, context: "regular" as const, term_key: "", category: "", done: false })),
+    { onConflict: "student_id,book_id,context,term_key", ignoreDuplicates: true },
   );
   if (saved.error) throwDatabaseError(saved.error);
+  return { book: bookBrief(book), count: studentIds.length };
+}
+
+// 받음 표시를 바꿉니다(한 명 또는 여러 명). 받을 교재로 정해 둔 학생만 바뀝니다.
+export async function setRegularDone(actor: AppUser, value: unknown) {
+  const input = objectBody(value);
+  const studentIds = studentIdsOf(input);
+  const bookId = bookIdOf(input);
+  const done = booleanField(input.done, "done");
+  await activeVisible(actor, studentIds);
+  const updated = await getSupabase()
+    .from("handouts")
+    .update({ done, done_at: done ? new Date().toISOString() : null })
+    .eq("context", "regular")
+    .eq("book_id", bookId)
+    .in("student_id", studentIds);
+  if (updated.error) throwDatabaseError(updated.error);
+}
+
+export async function removeRegular(actor: AppUser, query: Record<string, unknown>) {
+  const need = (v: unknown, f: string) => {
+    const t = queryText(v);
+    if (!t) throw new HttpError(400, `'${f}'이(가) 필요합니다.`);
+    return numericId(t);
+  };
+  const studentId = need(query.studentId, "studentId");
+  const bookId = need(query.bookId, "bookId");
+  await loadStudent(actor, studentId);
+  const removed = await getSupabase()
+    .from("handouts")
+    .delete()
+    .eq("context", "regular")
+    .eq("book_id", bookId)
+    .eq("student_id", studentId);
+  if (removed.error) throwDatabaseError(removed.error);
+}
+
+// 한 반 학생들이 받는 일반 교재(많이 받는 순): 진도 입력에서 교재를 빨리 고르는 데 씁니다.
+export async function listClassBooks(actor: AppUser, rawClassId: string) {
+  const classId = numericId(rawClassId);
+  await assertClassVisible(actor, classId);
+  const db = getSupabase();
+  const members = await db.from("enrollments").select("student_id").eq("class_id", classId);
+  if (members.error) throwDatabaseError(members.error);
+  const memberIds = (members.data ?? []).map((m) => m.student_id);
+  if (!memberIds.length) return [];
+  const rows = await db.from("handouts").select("student_id,book_id").eq("context", "regular").in("student_id", memberIds);
+  if (rows.error) throwDatabaseError(rows.error);
+  const count = new Map<number, number>();
+  for (const r of rows.data ?? []) count.set(r.book_id, (count.get(r.book_id) ?? 0) + 1);
+  if (!count.size) return [];
+  const books = await db.from("books").select("id,name,series,type,kind,source,publisher").in("id", [...count.keys()]);
+  if (books.error) throwDatabaseError(books.error);
+  return (books.data ?? [])
+    .sort((a, b) => (count.get(b.id) ?? 0) - (count.get(a.id) ?? 0) || a.name.localeCompare(b.name, "ko"))
+    .map((b, position) => ({ ...bookBrief(b), position }));
 }
 
 // ── 내신 명단 ──
@@ -398,29 +388,21 @@ export async function examStatus(actor: AppUser, query: { term?: unknown }) {
   return { term, terms, books: [...byBook.values()] };
 }
 
-// 학생 한 명이 받는 교재 전부(학생 팝업): 앉은 반의 일반 교재 + 내신 명단
+// 학생 한 명이 받는 교재 전부(학생 팝업): 일반 교재(학생 개인별) + 내신 명단
 export async function studentMaterials(actor: AppUser, rawId: string) {
   const studentId = numericId(rawId);
   await loadStudent(actor, studentId);
   const db = getSupabase();
-  const enrolls = await db.from("enrollments").select("class_id").eq("student_id", studentId);
-  if (enrolls.error) throwDatabaseError(enrolls.error);
-  const classIds = (enrolls.data ?? []).map((e) => e.class_id);
-  const visible = await visibleClassIds(actor);
-  const shown = visible === null ? classIds : classIds.filter((id) => visible.includes(id));
-  const regular: { classId: number; className: string; books: { id: number; name: string; done: boolean }[] }[] = [];
-  if (shown.length) {
-    const classes = await db.from("classes").select("id,name").in("id", shown);
-    if (classes.error) throwDatabaseError(classes.error);
-    const done = await db.from("handouts").select("book_id,done").eq("student_id", studentId).eq("context", "regular");
-    if (done.error) throwDatabaseError(done.error);
-    const doneSet = new Set((done.data ?? []).filter((d) => d.done).map((d) => d.book_id));
-    for (const c of classes.data ?? []) {
-      const books = await classBooks(c.id);
-      if (books.length)
-        regular.push({ classId: c.id, className: c.name, books: books.map((b) => ({ id: b.id, name: b.series || b.name, done: doneSet.has(b.id) })) });
-    }
-  }
+  const reg = await db.from("handouts").select("book_id,done").eq("student_id", studentId).eq("context", "regular");
+  if (reg.error) throwDatabaseError(reg.error);
+  const regIds = [...new Set((reg.data ?? []).map((r) => r.book_id))];
+  const regBooks = regIds.length ? await db.from("books").select("id,name,series").in("id", regIds) : { data: [], error: null };
+  if (regBooks.error) throwDatabaseError(regBooks.error);
+  const regById = new Map((regBooks.data ?? []).map((b) => [b.id, b]));
+  const regular = (reg.data ?? []).flatMap((r) => {
+    const b = regById.get(r.book_id);
+    return b ? [{ done: r.done, book: { id: b.id, name: b.series || b.name } }] : [];
+  }).sort((a, b) => a.book.name.localeCompare(b.book.name, "ko"));
   const exam = await db.from("handouts").select("book_id,term_key,category,range_kind,done").eq("student_id", studentId).eq("context", "exam");
   if (exam.error) throwDatabaseError(exam.error);
   const bookIds = [...new Set((exam.data ?? []).map((e) => e.book_id))];
